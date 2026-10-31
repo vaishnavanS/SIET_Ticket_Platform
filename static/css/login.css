@@ -1,3 +1,5 @@
+@import url('https://fonts.googleapis.com/css2?family=Outfit:wght@500;600;700;800;900&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap');
+
 * {
     margin: 0;
     padding: 0;
@@ -5,7 +7,7 @@
 }
 
 body {
-    font-family: Arial, Helvetica, sans-serif;
+    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     background-color: #f7fbf6;
     background-image: radial-gradient(#e4eee2 1px, transparent 1px);
     background-size: 92px 92px;
@@ -13,40 +15,47 @@ body {
     display: flex;
     flex-direction: column;
     color: #173b1c;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
 }
 
 .navbar {
-    height: 60px;
-    background: #063b0c;
+    height: 64px;
+    background: linear-gradient(135deg, #032207 0%, #063c0d 50%, #094e13 100%);
     padding: 0 4%;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+    box-shadow: 0 4px 20px rgba(3, 34, 7, 0.3);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.12);
     position: relative;
+    z-index: 50;
 }
 
 .navbar-brand {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 12px;
     flex: 1;
 }
 
 .navbar-logo {
-    width: 34px;
-    height: 34px;
+    width: 36px;
+    height: 36px;
     object-fit: contain;
     border-radius: 50%;
     background: #ffffff;
-    border: 1.5px solid rgba(255, 255, 255, 0.4);
+    border: 2px solid rgba(255, 255, 255, 0.5);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
     flex-shrink: 0;
 }
 
 .logo-text {
     color: #ffffff;
-    font-size: 16px;
+    font-family: 'Outfit', sans-serif;
+    font-size: 16.5px;
     font-weight: 700;
+    letter-spacing: 0.4px;
     display: inline-flex;
     align-items: center;
     gap: 8px;
@@ -62,13 +71,43 @@ body {
     min-width: 0;
 }
 
+.navbar-college-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    padding: 7px 24px;
+    background: linear-gradient(135deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0.05) 100%);
+    border: 1px solid rgba(255, 255, 255, 0.28);
+    border-radius: 999px;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.22), 0 0 10px rgba(74, 222, 128, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.navbar-college-badge:hover {
+    background: linear-gradient(135deg, rgba(255, 255, 255, 0.2) 0%, rgba(255, 255, 255, 0.08) 100%);
+    border-color: rgba(134, 239, 172, 0.6);
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.28), 0 0 16px rgba(74, 222, 128, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.45);
+    transform: translateY(-1px);
+}
+
+.college-crest-icon {
+    flex-shrink: 0;
+    filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.4));
+}
+
 .navbar-college-name {
     color: #ffffff;
-    font-size: 18px;
+    font-family: 'Outfit', 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    font-size: 16px;
     font-weight: 800;
-    letter-spacing: 0.8px;
+    letter-spacing: 1.4px;
     text-transform: uppercase;
     white-space: nowrap;
+    line-height: 1.2;
+    text-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
 }
 
 .navbar-right {
@@ -81,6 +120,18 @@ body {
     align-items: center;
     justify-content: center;
     padding: 32px 18px;
+}
+
+.login-wrapper {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+}
+
+.mobile-college-banner {
+    display: none;
 }
 
 /* Light Green Authentic Card */
@@ -255,30 +306,60 @@ body {
 }
 
 /* Responsive Design */
-@media (max-width: 1200px) {
+@media (max-width: 1240px) {
+    .navbar-college-badge {
+        padding: 6px 18px;
+    }
     .navbar-college-name {
-        font-size: 16px;
+        font-size: 14.5px;
+        letter-spacing: 1px;
+    }
+}
+
+@media (max-width: 1024px) {
+    .navbar-college-badge {
+        padding: 5px 14px;
+    }
+    .navbar-college-name {
+        font-size: 13px;
         letter-spacing: 0.6px;
     }
 }
 
-@media (max-width: 960px) {
-    .navbar-college-name {
-        font-size: 14px;
-        letter-spacing: 0.4px;
-    }
-}
-
-@media (max-width: 768px) {
+@media (max-width: 860px) {
     .navbar-center,
     .navbar-right {
         display: none;
+    }
+    .mobile-college-banner {
+        display: inline-block;
+        width: min(520px, 100%);
+        margin-bottom: 16px;
+        padding: 10px 18px;
+        background: #e5f8df;
+        border: 1px solid #b7e4ae;
+        border-radius: 999px;
+        color: #0d4a17;
+        font-family: 'Outfit', sans-serif;
+        font-size: 12.5px;
+        font-weight: 800;
+        letter-spacing: 0.8px;
+        text-transform: uppercase;
+        text-align: center;
+        box-shadow: 0 2px 8px rgba(0, 70, 0, 0.08);
     }
 }
 
 @media (max-width: 600px) {
     .navbar {
         padding: 0 16px;
+    }
+
+    .mobile-college-banner {
+        font-size: 11px;
+        padding: 8px 12px;
+        letter-spacing: 0.4px;
+        border-radius: 8px;
     }
 
     .login-card {
