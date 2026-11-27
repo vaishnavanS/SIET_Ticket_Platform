@@ -1,0 +1,49 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <link rel="icon" type="image/jpeg" href="{% static 'images/logo.jpg' %}">
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Session Expired - SIET Helpdesk</title>
+    <link rel="stylesheet" href="{% static 'css/login.css' %}?v=3.1">
+</head>
+<body>
+    <header class="navbar">
+        <div class="navbar-brand">
+            <img src="{% static 'images/logo.jpg' %}" alt="SIET Logo" class="navbar-logo">
+            <span class="logo-text">SIET-Helpdesk</span>
+        </div>
+        <div class="navbar-center">
+            <div class="navbar-college-badge">
+                <span class="navbar-college-name">SRI SHAKTHI INSTITUTE OF ENGINEERING AND TECHNOLOGY</span>
+            </div>
+        </div>
+        <div class="navbar-right"></div>
+    </header>
+
+    <main class="login-container">
+        <div class="login-wrapper">
+            <div class="mobile-college-banner">
+                SRI SHAKTHI INSTITUTE OF ENGINEERING AND TECHNOLOGY
+            </div>
+            <div class="login-card">
+                <div class="logo-section">
+                    <img src="{% static 'images/logo.jpg' %}" alt="SIET logo" class="logo">
+                </div>
+                <h1>Session Verification Needed</h1>
+                <div class="alert alert-error">
+                    Your form session expired or was already submitted. Please reload and try again.
+                </div>
+                <div class="login-form">
+                    <a href="{% url 'accounts:login' %}" class="login-btn">Return to Login</a>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <footer class="site-footer">
+        &copy; {% now "Y" %} Sri Shakthi Institute of Engineering and Technology &bull; SIET Helpdesk
+    </footer>
+</body>
+</html>

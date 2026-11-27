@@ -247,6 +247,9 @@ DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 # Admin URL Path (deterministic across all Gunicorn/WSGI workers)
 ADMIN_URL_PATH = os.getenv('ADMIN_URL_PATH', 'siet-secure-admin-portal').strip('/')
 
+# Custom CSRF failure view so mobile/desktop users never see a blank Django 403 page
+CSRF_FAILURE_VIEW = 'accounts.views.csrf_failure_view'
+
 # Production Security Settings
 if not DEBUG:
     SECURE_SSL_REDIRECT = os.getenv('SECURE_SSL_REDIRECT', 'True').lower() in ('true', '1')

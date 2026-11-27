@@ -1,4 +1,5 @@
 import logging
+import time
 from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib.auth import authenticate, login, logout
 from django.contrib.auth.decorators import login_required
@@ -6,6 +7,7 @@ from django.contrib import messages
 from django.contrib.auth.models import User
 from django.views.decorators.http import require_http_methods
 from django.views.decorators.csrf import csrf_protect
+from django.middleware.csrf import get_token
 from django.contrib.auth.views import PasswordResetView, PasswordResetConfirmView
 from django.db.models import Count, Q
 from django.core.cache import cache
@@ -38,27 +40,47 @@ def admin_required(view_func):
         return view_func(request, *args, **kwargs)
     return wrapped_view
 
+def _get_lockout_remaining_seconds(lockout_key):
+    """Return remaining lockout seconds for a cached lockout entry, or 0 if not locked."""
+    lockout_value = cache.get(lockout_key)
+    if not lockout_value:
+        return 0
+    if isinstance(lockout_value, (int, float)) and not isinstance(lockout_value, bool):
+        remaining = int(lockout_value - time.time())
+        if remaining <= 0:
+            cache.delete(lockout_key)
+            return 0
+        return remaining
+    return LOGIN_LOCKOUT_SECONDS
+
+
 @require_http_methods(["GET", "POST"])
 @csrf_protect
 def login_view(request):
     """User login view with IP brute-force rate limiting and security lockout."""
     if request.user.is_authenticated:
         return redirect('accounts:dashboard')
-    
+
     ip = get_client_ip(request)
     lockout_key = f"login_lockout_{ip}"
     attempts_key = f"login_attempts_{ip}"
 
-    # Check if this IP is currently locked out
-    if cache.get(lockout_key):
-        logger.warning(f"Blocked login attempt from locked-out IP {ip}")
-        messages.error(request, 'Too many failed login attempts. Your IP has been temporarily locked for 5 minutes. Please try again later.')
-        return render(request, 'accounts/login.html', status=429)
+    # Check if this IP is currently locked out (render HTTP 200 HTML so mobile browsers don't show a blank 429 error)
+    remaining_lockout = _get_lockout_remaining_seconds(lockout_key)
+    if remaining_lockout > 0:
+        if request.method == 'POST':
+            logger.warning(f"Blocked login attempt from locked-out IP {ip}")
+        return render(request, 'accounts/login.html', {
+            'is_locked_out': True,
+            'lockout_remaining_seconds': remaining_lockout,
+        })
 
+    entered_username = ''
     if request.method == 'POST':
         username = request.POST.get('username', '').strip()
+        entered_username = username
         password = request.POST.get('password', '')
-        
+
         # Try to authenticate with username or email
         user = None
         if '@' in username:
@@ -69,7 +91,7 @@ def login_view(request):
                 user = None
         else:
             user = authenticate(request, username=username, password=password)
-        
+
         if user is not None:
             # Check if user is active and not suspended
             try:
@@ -80,19 +102,19 @@ def login_view(request):
             except UserProfile.DoesNotExist:
                 messages.error(request, 'User profile not found. Please contact admin.')
                 return redirect('accounts:login')
-            
+
             # Reset failed attempts counters on success
             cache.delete(attempts_key)
             cache.delete(lockout_key)
             logger.info(f"Successful login for user '{user.username}' (role: {profile.role}) from IP {ip}")
 
             login(request, user)
-            
+
             # Handle remember me
             remember_me = request.POST.get('remember_me', False)
             if not remember_me:
                 request.session.set_expiry(0)
-            
+
             return redirect('accounts:dashboard')
         else:
             attempts = cache.get(attempts_key, 0) + 1
@@ -100,15 +122,38 @@ def login_view(request):
             logger.warning(f"Failed login attempt ({attempts}/{MAX_LOGIN_ATTEMPTS}) for user '{username}' from IP {ip}")
 
             if attempts >= MAX_LOGIN_ATTEMPTS:
-                cache.set(lockout_key, True, timeout=LOGIN_LOCKOUT_SECONDS)
+                lockout_until = time.time() + LOGIN_LOCKOUT_SECONDS
+                cache.set(lockout_key, lockout_until, timeout=LOGIN_LOCKOUT_SECONDS)
                 logger.error(f"IP {ip} locked out for {LOGIN_LOCKOUT_SECONDS}s after {attempts} failed login attempts")
-                messages.error(request, 'Too many failed login attempts. Your IP has been temporarily locked for 5 minutes. Please try again later.')
-                return render(request, 'accounts/login.html', status=429)
+                return render(request, 'accounts/login.html', {
+                    'is_locked_out': True,
+                    'lockout_remaining_seconds': LOGIN_LOCKOUT_SECONDS,
+                    'entered_username': entered_username,
+                })
             else:
                 remaining = MAX_LOGIN_ATTEMPTS - attempts
                 messages.error(request, f'Invalid username/email or password. {remaining} attempt(s) remaining before temporary lockout.')
-    
-    return render(request, 'accounts/login.html')
+
+    return render(request, 'accounts/login.html', {
+        'entered_username': entered_username,
+    })
+
+
+def csrf_failure_view(request, reason=""):
+    """Render a friendly SIET-themed page on CSRF failures instead of Django's blank 403 error."""
+    ip = get_client_ip(request)
+    logger.warning(f"CSRF verification failure on {request.path} from IP {ip}: {reason}")
+    get_token(request)
+
+    if request.path.rstrip('/') == '/accounts/login':
+        if request.user.is_authenticated:
+            return redirect('accounts:dashboard')
+        messages.error(request, 'Your login form session expired or was already submitted. Please try signing in again.')
+        return render(request, 'accounts/login.html')
+
+    return render(request, 'accounts/csrf_error.html', {
+        'reason': reason,
+    }, status=403)
 
 
 @login_required(login_url='accounts:login')

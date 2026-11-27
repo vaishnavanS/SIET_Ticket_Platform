@@ -534,7 +534,7 @@ class RateLimitingAndPaginationTests(TestCase):
 
     def test_login_rate_limiting_lockout(self):
         login_url = reverse('accounts:login')
-        
+
         # 4 consecutive invalid attempts should fail normally with remaining attempts warning
         for i in range(1, 5):
             res = self.client.post(login_url, {
@@ -544,21 +544,40 @@ class RateLimitingAndPaginationTests(TestCase):
             self.assertEqual(res.status_code, 200)
             self.assertContains(res, f"{5 - i} attempt(s) remaining")
 
-        # 5th invalid attempt triggers rate limit lockout (HTTP 429)
+        # 5th invalid attempt triggers rate limit lockout and renders styled lockout UI cleanly (HTTP 200 for mobile browsers)
         res5 = self.client.post(login_url, {
             'username': 'rate_test_user',
             'password': 'WrongPassword!',
         })
-        self.assertEqual(res5.status_code, 429)
-        self.assertContains(res5, "temporarily locked for 5 minutes", status_code=429)
+        self.assertEqual(res5.status_code, 200)
+        self.assertTrue(res5.context.get('is_locked_out'))
+        self.assertContains(res5, "temporarily locked for 5 minutes")
 
-        # Even with correct password, locked out IP is rejected with 429
+        # Even with correct password, locked out IP is blocked and not logged in
         res_locked = self.client.post(login_url, {
             'username': 'rate_test_user',
             'password': 'ValidPassword123!',
         })
-        self.assertEqual(res_locked.status_code, 429)
-        self.assertContains(res_locked, "temporarily locked for 5 minutes", status_code=429)
+        self.assertEqual(res_locked.status_code, 200)
+        self.assertTrue(res_locked.context.get('is_locked_out'))
+        self.assertFalse(res_locked.wsgi_request.user.is_authenticated)
+        self.assertContains(res_locked, "temporarily locked for 5 minutes")
+
+        # GET while locked out also renders styled lockout UI without crashing
+        res_get = self.client.get(login_url)
+        self.assertEqual(res_get.status_code, 200)
+        self.assertTrue(res_get.context.get('is_locked_out'))
+        self.assertContains(res_get, "temporarily locked for 5 minutes")
+
+    def test_login_csrf_failure_renders_friendly_page(self):
+        csrf_client = Client(enforce_csrf_checks=True)
+        res = csrf_client.post(reverse('accounts:login'), {
+            'username': 'rate_test_user',
+            'password': 'WrongPassword!',
+        })
+        self.assertEqual(res.status_code, 200)
+        self.assertTemplateUsed(res, 'accounts/login.html')
+        self.assertContains(res, "session expired or was already submitted")
 
     def test_successful_login_resets_rate_limiter(self):
         from django.core.cache import cache

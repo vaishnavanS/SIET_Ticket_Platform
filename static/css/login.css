@@ -298,6 +298,63 @@ body {
     border: 1px solid #c7e5c5;
 }
 
+.alert-lockout {
+    width: min(340px, 100%);
+    margin: 0 auto 18px;
+    padding: 14px 16px;
+    border-radius: 9px;
+}
+
+.lockout-header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 14px;
+    font-weight: 700;
+    margin-bottom: 6px;
+}
+
+.lockout-text {
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 1.45;
+    margin-bottom: 10px;
+}
+
+.lockout-timer-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12.5px;
+    font-weight: 600;
+    padding-top: 8px;
+    border-top: 1px solid rgba(160, 63, 53, 0.2);
+}
+
+.lockout-countdown-pill {
+    display: inline-block;
+    padding: 3px 10px;
+    border-radius: 999px;
+    background: #a03f35;
+    color: #ffffff;
+    font-variant-numeric: tabular-nums;
+    font-weight: 700;
+    letter-spacing: 0.5px;
+}
+
+.form-group input:disabled {
+    background: #f1f5f0;
+    border-color: #c9dcc4;
+    color: #6f8672;
+    cursor: not-allowed;
+}
+
+.login-btn:disabled {
+    background: #8fb992;
+    cursor: not-allowed;
+    transform: none;
+}
+
 .site-footer {
     padding: 0 20px 18px;
     color: #6ca570;
