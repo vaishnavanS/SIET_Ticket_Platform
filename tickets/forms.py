@@ -68,9 +68,11 @@ class TicketCreateForm(forms.ModelForm):
 
     def __init__(self, *args, issue_fields=None, **kwargs):
         super().__init__(*args, **kwargs)
+        self.fields['title'].required = False
         self.fields['category'].required = False
         self.fields['description'].required = False
         self.fields['location'].required = False
+        self.fields['urgency'].required = False
 
         from .models import CoreFieldSetting
         try:
@@ -113,7 +115,7 @@ class TicketCreateForm(forms.ModelForm):
             choices = [(option, option) for option in issue_field.options]
             field_kwargs = {
                 'label': issue_field.label,
-                'required': False if issue_field.field_key in ('problem_description', 'description') else issue_field.required,
+                'required': False if issue_field.field_key in ('problem_description', 'description', 'facing_issue_in') else issue_field.required,
                 'help_text': issue_field.help_text,
             }
 
@@ -186,7 +188,7 @@ class TicketCreateForm(forms.ModelForm):
 class AdminTicketForm(forms.ModelForm):
     class Meta:
         model = Ticket
-        fields = ('title', 'description', 'category', 'urgency', 'campus_location', 'location_details', 'location', 'assigned_group', 'assigned_technician', 'status', 'is_sla_breached')
+        fields = ('title', 'description', 'category', 'urgency', 'campus_location', 'location_details', 'location', 'assigned_instructor', 'assigned_technician', 'status', 'is_sla_breached')
         widgets = {
             'description': forms.Textarea(attrs={'rows': 5}),
             'location_details': forms.TextInput(attrs={'placeholder': 'e.g. VLSI Lab, Lab 2, Room 204'}),
@@ -195,6 +197,11 @@ class AdminTicketForm(forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self.fields['assigned_instructor'].queryset = self.fields['assigned_instructor'].queryset.filter(
+            profile__role='instructor', profile__is_active=True, profile__is_suspended=False
+        ).order_by('username')
+        self.fields['assigned_instructor'].required = False
+        self.fields['assigned_instructor'].label = 'Incharge (Instructor)'
         self.fields['assigned_technician'].queryset = self.fields['assigned_technician'].queryset.filter(
             profile__role='technician', profile__is_active=True, profile__is_suspended=False
         ).order_by('username')
@@ -293,8 +300,8 @@ class ServiceCatalogItemForm(forms.ModelForm):
         model = ServiceCatalogItem
         fields = ('title', 'description', 'icon', 'category', 'show_on_homepage', 'is_active', 'order')
         widgets = {
-            'description': forms.Textarea(attrs={'rows': 3, 'placeholder': 'Brief description of service for normal users'}),
-            'icon': forms.TextInput(attrs={'placeholder': '📌 or 🌐 or 💻'}),
+            'description': forms.Textarea(attrs={'rows': 3, 'placeholder': 'Brief description of service for campus users'}),
+            'icon': forms.TextInput(attrs={'placeholder': 'network, wifi, hardware, security, or support'}),
         }
 
     def __init__(self, *args, **kwargs):
@@ -333,5 +340,4 @@ class SolutionArticleForm(forms.ModelForm):
         self.fields['symptoms'].required = False
         self.fields['verification_checklist'].required = False
         self.fields['order'].required = False
-
 

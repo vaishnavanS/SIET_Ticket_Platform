@@ -1,0 +1,157 @@
+{% extends 'base_app.html' %}
+{% block title %}Incharge Dashboard{% endblock %}
+
+{% block extra_head %}
+<style>
+    .allocation-form { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+    .allocation-form select { min-width:170px; padding:7px 10px; border:1.5px solid #bcd9b6; border-radius:7px; background:#fff; font-size:13px; }
+    .cat-pill-row { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:18px; align-items:center; }
+    .cat-pill { background:var(--siet-green-100); color:var(--siet-green-900); border:1px solid #c5e0c2; border-radius:999px; padding:4px 12px; font-size:12px; font-weight:600; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="page-heading">
+    <div>
+        <p class="eyebrow">ISSUE INCHARGE WORKSPACE</p>
+        <h1>Issue Handover &amp; Technician Allocation</h1>
+        <p>Review incoming anonymous tickets in your assigned issue titles and allocate technicians promptly.</p>
+    </div>
+    <div class="page-actions">
+        <a href="{% url 'tickets:create' %}" class="primary-button">{% icon 'plus' 15 %}<span>Report an Issue</span></a>
+        <a href="{% url 'tickets:my_tickets' %}" class="secondary-button">{% icon 'ticket' 15 %}<span>My Raised Tickets ({{ my_reported_count }})</span></a>
+    </div>
+</div>
+
+{% if incharge_categories %}
+<div class="cat-pill-row">
+    <span style="font-size:12.5px; font-weight:700; color:var(--siet-muted);">Assigned Issue Titles:</span>
+    {% for cat in incharge_categories %}
+    <span class="cat-pill">{{ cat.name }}</span>
+    {% endfor %}
+</div>
+{% endif %}
+
+<div class="privacy-note" style="margin-bottom:18px;">
+    {% icon 'shield' 16 %}
+    <span><strong>Privacy Shield Active:</strong> Ticket reporter identities are masked as Anonymous Reporter. Neither Incharge nor Technicians can close a ticket — only the reporter closes it after verifying the fix.</span>
+</div>
+
+<section class="kpi-grid">
+    <a href="?scope=awaiting" class="kpi-card danger">
+        <span>Awaiting Allocation</span>
+        <strong>{{ awaiting_count }}</strong>
+        <small>Needs technician now</small>
+    </a>
+    <a href="?scope=allocated" class="kpi-card info">
+        <span>Allocated &amp; Active</span>
+        <strong>{{ allocated_count }}</strong>
+        <small>Technician working</small>
+    </a>
+    <a href="?scope=pending_verification" class="kpi-card warn">
+        <span>Awaiting Verification</span>
+        <strong>{{ pending_verification_count }}</strong>
+        <small>Pending client sign-off</small>
+    </a>
+    <a href="?scope=closed" class="kpi-card">
+        <span>Closed (Verified)</span>
+        <strong>{{ closed_count }}</strong>
+        <small>Confirmed by reporter</small>
+    </a>
+</section>
+
+<div class="scope-tabs">
+    <a href="?scope=awaiting" class="{% if scope == 'awaiting' %}active{% endif %}">Awaiting Allocation ({{ awaiting_count }})</a>
+    <a href="?scope=allocated" class="{% if scope == 'allocated' %}active{% endif %}">Allocated Active ({{ allocated_count }})</a>
+    <a href="?scope=pending_verification" class="{% if scope == 'pending_verification' %}active{% endif %}">Pending Client Confirmation ({{ pending_verification_count }})</a>
+    <a href="?scope=closed" class="{% if scope == 'closed' %}active{% endif %}">Closed ({{ closed_count }})</a>
+    <a href="?scope=all" class="{% if scope == 'all' %}active{% endif %}">All Incharge Tickets ({{ all_incharge_count }})</a>
+</div>
+
+<section class="panel">
+    <div class="panel-heading">
+        <h2>Incharge Queue</h2>
+    </div>
+    <div class="table-responsive">
+        <table class="cards-mobile">
+            <thead>
+                <tr>
+                    <th>Ticket &amp; Location</th>
+                    <th>Issue Title</th>
+                    <th>Reporter</th>
+                    <th>Urgency</th>
+                    <th>Status</th>
+                    <th>Technician Allocation</th>
+                    <th>Action</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for ticket in tickets %}
+                <tr>
+                    <td data-label="Ticket">
+                        <a href="{% url 'tickets:detail' ticket.pk %}" style="text-decoration:none; color:inherit;">
+                            <strong style="color:var(--siet-green-900);">#{{ ticket.ticket_number }} - {{ ticket.title }}</strong>
+                            <small style="display:block; color:var(--siet-muted); margin-top:2px;">
+                                {{ ticket.created_at|date:"M d, Y h:i A" }} &middot; {{ ticket.location|default:"Location not specified" }}
+                            </small>
+                        </a>
+                    </td>
+                    <td data-label="Issue Title"><span class="badge">{{ ticket.category.name }}</span></td>
+                    <td data-label="Reporter">
+                        <strong>{{ ticket.display_reporter_name }}</strong>
+                        <small style="display:block; color:var(--siet-muted);">{{ ticket.display_reporter_sub }}</small>
+                    </td>
+                    <td data-label="Urgency"><span class="urgency {{ ticket.urgency }}">{{ ticket.get_urgency_display }}</span></td>
+                    <td data-label="Status">
+                        {% if ticket.status == 'resolved' %}
+                        <span class="pill pill-resolved">Awaiting User Confirm</span>
+                        {% elif ticket.status == 'closed' %}
+                        <span class="pill pill-closed">Closed (Verified)</span>
+                        {% elif ticket.status == 'in_progress' %}
+                        <span class="pill pill-in_progress">In Progress</span>
+                        {% else %}
+                        <span class="pill pill-open">Open</span>
+                        {% endif %}
+                    </td>
+                    <td data-label="Technician">
+                        {% if ticket.status != 'closed' %}
+                        <form class="allocation-form" method="post" action="{% url 'tickets:allocate_technician' ticket.pk %}">
+                            {% csrf_token %}
+                            <input type="hidden" name="next" value="{% url 'accounts:instructor_dashboard' %}?scope={{ scope }}">
+                            <select name="technician" required aria-label="Select technician for ticket #{{ ticket.ticket_number }}">
+                                <option value="">-- Select technician --</option>
+                                {% for technician in available_technicians %}
+                                <option value="{{ technician.pk }}" {% if ticket.assigned_technician_id == technician.pk %}selected{% endif %}>
+                                    {{ technician.get_full_name|default:technician.username }}
+                                </option>
+                                {% empty %}
+                                <option value="" disabled>No active technicians available</option>
+                                {% endfor %}
+                            </select>
+                            <button class="primary-button" type="submit" style="padding:7px 12px; font-size:12.5px;">
+                                {% if ticket.assigned_technician %}Reallocate{% else %}Allocate{% endif %}
+                            </button>
+                        </form>
+                        {% else %}
+                        <span>{% if ticket.assigned_technician %}{{ ticket.assigned_technician.get_full_name|default:ticket.assigned_technician.username }}{% else %}-{% endif %}</span>
+                        {% endif %}
+                    </td>
+                    <td data-label="Action">
+                        <a href="{% url 'tickets:detail' ticket.pk %}" class="secondary-button" style="padding:6px 12px; font-size:12.5px; text-decoration:none;">
+                            {% icon 'eye' 14 %}<span>View</span>
+                        </a>
+                    </td>
+                </tr>
+                {% empty %}
+                <tr>
+                    <td colspan="7" style="text-align:center; padding:32px 16px; color:var(--siet-muted);">
+                        No tickets in this view right now.
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% include 'includes/pagination.html' %}
+</section>
+{% endblock %}

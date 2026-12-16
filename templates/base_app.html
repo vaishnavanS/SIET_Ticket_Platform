@@ -1,0 +1,31 @@
+{% load static %}<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="icon" type="image/jpeg" href="{% static 'images/logo.jpg' %}">
+    <link rel="shortcut icon" type="image/jpeg" href="{% static 'images/logo.jpg' %}">
+    <link rel="icon" type="image/png" sizes="32x32" href="{% static 'images/favicon.png' %}?v=3">
+    <link rel="apple-touch-icon" href="{% static 'images/favicon.png' %}?v=3">
+    <title>{% block title %}Dashboard{% endblock %} - SIET Helpdesk</title>
+    <link rel="stylesheet" href="{% static 'css/role_dashboard.css' %}?v=7.1">
+    <link rel="stylesheet" href="{% static 'css/ui.css' %}?v=3.4">
+    {% block extra_head %}{% endblock %}
+</head>
+<body>
+{% include 'includes/app_nav.html' %}
+<main class="page-shell {% block main_class %}{% endblock %}">
+    {% if messages %}
+    <div class="alert-messages">
+        {% for message in messages %}
+        <div class="alert alert-{{ message.tags }}" role="status">{{ message }}</div>
+        {% endfor %}
+    </div>
+    {% endif %}
+    {% block content %}{% endblock %}
+</main>
+{% block body_end %}{% endblock %}
+<script src="{% static 'js/mobile_nav.js' %}?v=4.1"></script>
+{% block extra_scripts %}{% endblock %}
+</body>
+</html>

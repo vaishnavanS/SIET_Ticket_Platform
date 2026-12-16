@@ -1,0 +1,186 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <link rel="icon" type="image/jpeg" href="{% static 'images/logo.jpg' %}">
+    <link rel="shortcut icon" type="image/jpeg" href="{% static 'images/logo.jpg' %}">
+    <link rel="icon" type="image/png" sizes="32x32" href="{% static 'images/favicon.png' %}?v=3">
+    <link rel="apple-touch-icon" href="{% static 'images/favicon.png' %}?v=3">
+
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Create Account - SIET Helpdesk</title>
+    <link rel="stylesheet" href="{% static 'css/login.css' %}?v=4.0">
+    <style>
+        .register-card { width: min(560px, 100%); }
+        .register-form { width: min(440px, 100%); margin: 0 auto; text-align: left; }
+        .form-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+        .domain-hints {
+            display: flex; flex-wrap: wrap; gap: 8px; justify-content: center;
+            margin: -6px 0 18px;
+        }
+        .domain-pill {
+            display: inline-flex; align-items: center; gap: 6px;
+            padding: 5px 11px; border-radius: 999px; font-size: 11.5px; font-weight: 700;
+            background: #ffffff; color: #165c20; border: 1px solid #b5dfb0;
+        }
+        .domain-pill.staff { background: #eef6ff; color: #0b4a8f; border-color: #c2daf6; }
+        .domain-live-badge {
+            display: none; margin-top: 6px; padding: 5px 10px; border-radius: 6px;
+            font-size: 12px; font-weight: 700;
+        }
+        .domain-live-badge.student { display: block; background: #dff4df; color: #165c20; }
+        .domain-live-badge.staff { display: block; background: #e3f0fd; color: #0b4a8f; }
+        .domain-live-badge.invalid { display: block; background: #fde9e7; color: #a03f35; }
+        .field-err { display: block; margin-top: 4px; color: #a03f35; font-size: 12px; font-weight: 600; }
+        .auth-switch { margin-top: 18px; text-align: center; font-size: 14px; color: #2b5431; }
+        .auth-switch a { color: #064b0d; font-weight: 700; text-decoration: none; }
+        .auth-switch a:hover { text-decoration: underline; }
+        @media (max-width: 540px) {
+            .form-grid-2 { grid-template-columns: 1fr; gap: 0; }
+        }
+    </style>
+</head>
+<body>
+    <header class="navbar">
+        <div class="navbar-brand">
+            <img src="{% static 'images/logo.jpg' %}" alt="SIET Logo" class="navbar-logo">
+            <span class="logo-text">SIET-Helpdesk</span>
+        </div>
+        <div class="navbar-center">
+            <div class="navbar-college-badge">
+                <svg class="college-crest-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#86efac" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M22 10v6M2 10l10-5 10 5-10 5z"></path>
+                    <path d="M6 12v5c3 3 9 3 12 0v-5"></path>
+                </svg>
+                <span class="navbar-college-name">SRI SHAKTHI INSTITUTE OF ENGINEERING AND TECHNOLOGY</span>
+            </div>
+        </div>
+        <div class="navbar-right"></div>
+    </header>
+
+    <main class="login-container">
+        <div class="login-wrapper">
+            <div class="mobile-college-banner">
+                SRI SHAKTHI INSTITUTE OF ENGINEERING AND TECHNOLOGY
+            </div>
+
+            <div class="login-card register-card">
+                <div class="logo-section">
+                    <img src="{% static 'images/logo.jpg' %}" alt="SIET logo" class="logo">
+                </div>
+
+                <h1>Create Your College Account</h1>
+
+                <div class="domain-hints">
+                    <span class="domain-pill">@srishakthi.ac.in &middot; Students</span>
+                    <span class="domain-pill staff">@siet.ac.in &middot; Staff &amp; Venue Booking</span>
+                </div>
+
+                {% if messages %}
+                    {% for message in messages %}
+                        <div class="alert alert-{% if message.tags == 'error' %}error{% else %}{{ message.tags|default:'error' }}{% endif %}">
+                            {{ message }}
+                        </div>
+                    {% endfor %}
+                {% endif %}
+
+                {% if form.non_field_errors %}
+                    <div class="alert alert-error">{{ form.non_field_errors|striptags }}</div>
+                {% endif %}
+
+                <form method="post" class="register-form" id="registerForm">
+                    {% csrf_token %}
+
+                    <div class="form-grid-2">
+                        <div class="form-group">
+                            <label for="{{ form.first_name.id_for_label }}">First Name *</label>
+                            <input type="text" name="first_name" id="{{ form.first_name.id_for_label }}" value="{{ form.first_name.value|default:'' }}" placeholder="First name" required>
+                            {% if form.first_name.errors %}<span class="field-err">{{ form.first_name.errors|striptags }}</span>{% endif %}
+                        </div>
+                        <div class="form-group">
+                            <label for="{{ form.last_name.id_for_label }}">Last Name *</label>
+                            <input type="text" name="last_name" id="{{ form.last_name.id_for_label }}" value="{{ form.last_name.value|default:'' }}" placeholder="Last name" required>
+                            {% if form.last_name.errors %}<span class="field-err">{{ form.last_name.errors|striptags }}</span>{% endif %}
+                        </div>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="{{ form.email.id_for_label }}">Official College Email *</label>
+                        <input type="email" name="email" id="{{ form.email.id_for_label }}" value="{{ form.email.value|default:'' }}" placeholder="rollno@srishakthi.ac.in or name@siet.ac.in" required>
+                        <div id="domainStatus" class="domain-live-badge"></div>
+                        {% if form.email.errors %}<span class="field-err">{{ form.email.errors|striptags }}</span>{% endif %}
+                    </div>
+
+                    <div class="form-grid-2">
+                        <div class="form-group">
+                            <label for="{{ form.username.id_for_label }}">Username / Roll No *</label>
+                            <input type="text" name="username" id="{{ form.username.id_for_label }}" value="{{ form.username.value|default:'' }}" placeholder="e.g., 714024104001" required>
+                            {% if form.username.errors %}<span class="field-err">{{ form.username.errors|striptags }}</span>{% endif %}
+                        </div>
+                        <div class="form-group">
+                            <label for="{{ form.department.id_for_label }}">Department</label>
+                            <input type="text" name="department" id="{{ form.department.id_for_label }}" value="{{ form.department.value|default:'' }}" placeholder="e.g., CSE, ECE, AI&DS">
+                            {% if form.department.errors %}<span class="field-err">{{ form.department.errors|striptags }}</span>{% endif %}
+                        </div>
+                    </div>
+
+                    <div class="form-grid-2">
+                        <div class="form-group">
+                            <label for="{{ form.password.id_for_label }}">Password *</label>
+                            <input type="password" name="password" id="{{ form.password.id_for_label }}" placeholder="Min 8 characters" minlength="8" required>
+                            {% if form.password.errors %}<span class="field-err">{{ form.password.errors|striptags }}</span>{% endif %}
+                        </div>
+                        <div class="form-group">
+                            <label for="{{ form.password_confirmation.id_for_label }}">Confirm Password *</label>
+                            <input type="password" name="password_confirmation" id="{{ form.password_confirmation.id_for_label }}" placeholder="Re-enter password" minlength="8" required>
+                            {% if form.password_confirmation.errors %}<span class="field-err">{{ form.password_confirmation.errors|striptags }}</span>{% endif %}
+                        </div>
+                    </div>
+
+                    <button type="submit" class="login-btn" id="registerSubmitBtn" style="margin-top:6px;">Create Account</button>
+                </form>
+
+                <div class="auth-switch">
+                    Already have an account? <a href="{% url 'accounts:login' %}">Sign in</a>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <footer class="site-footer">
+        &copy; {% now "Y" %} Sri Shakthi Institute of Engineering and Technology &bull; SIET Helpdesk
+    </footer>
+
+    <script>
+        (function () {
+            var emailInput = document.getElementById('id_email');
+            var badge = document.getElementById('domainStatus');
+            function updateDomainHint() {
+                if (!emailInput || !badge) return;
+                var val = (emailInput.value || '').trim().toLowerCase();
+                if (!val || val.indexOf('@') === -1) {
+                    badge.className = 'domain-live-badge';
+                    badge.textContent = '';
+                    return;
+                }
+                var domain = val.split('@').pop();
+                if (domain === 'srishakthi.ac.in') {
+                    badge.className = 'domain-live-badge student';
+                    badge.textContent = 'Detected: Student Account (@srishakthi.ac.in)';
+                } else if (domain === 'siet.ac.in') {
+                    badge.className = 'domain-live-badge staff';
+                    badge.textContent = 'Detected: Staff Account (@siet.ac.in) — includes Venue Booking access';
+                } else {
+                    badge.className = 'domain-live-badge invalid';
+                    badge.textContent = 'Only @srishakthi.ac.in (Students) and @siet.ac.in (Staff) emails are accepted.';
+                }
+            }
+            if (emailInput) {
+                emailInput.addEventListener('input', updateDomainHint);
+                updateDomainHint();
+            }
+        })();
+    </script>
+</body>
+</html>

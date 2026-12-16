@@ -12,7 +12,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Sri Shakthi Institute of Engineering and Technology - SIET Helpdesk</title>
-    <link rel="stylesheet" href="{% static 'css/login.css' %}?v=3.1">
+    <link rel="stylesheet" href="{% static 'css/login.css' %}?v=4.0">
 </head>
 <body>
     <header class="navbar">
@@ -77,12 +77,22 @@
                 </div>
             {% endif %}
 
+            {% if unverified_email %}
+                <form method="post" action="{% url 'accounts:resend_verification' %}" class="login-form" style="margin-bottom:16px;">
+                    {% csrf_token %}
+                    <input type="hidden" name="email" value="{{ unverified_email }}">
+                    <button type="submit" class="login-btn" style="background:#063b0c; font-size:13.5px; height:36px;">
+                        Resend Verification Link to {{ unverified_email }}
+                    </button>
+                </form>
+            {% endif %}
+
             <form method="post" class="login-form" id="login-form">
                 {% csrf_token %}
 
                 <div class="form-group">
-                    <label for="username">Login</label>
-                    <input type="text" id="username" name="username" placeholder="Username" value="{{ entered_username|default:'' }}" {% if is_locked_out %}disabled{% endif %} required>
+                    <label for="username">College Email or Username</label>
+                    <input type="text" id="username" name="username" placeholder="name@srishakthi.ac.in or name@siet.ac.in" value="{{ entered_username|default:'' }}" {% if is_locked_out %}disabled{% endif %} required>
                 </div>
 
                 <div class="form-group">
@@ -96,12 +106,17 @@
                 </div>
 
                 <button type="submit" class="login-btn" id="login-submit-btn" {% if is_locked_out %}disabled{% endif %}>
-                    {% if is_locked_out %}Locked — Please Wait{% else %}Sign in{% endif %}
+                    {% if is_locked_out %}Locked - Please Wait{% else %}Sign in{% endif %}
                 </button>
             </form>
 
-            <div class="forgot-password">
+            <div class="forgot-password" style="display:flex; flex-direction:column; gap:10px; align-items:center;">
                 <a href="{% url 'accounts:password_reset' %}">Forgot Password?</a>
+                <span style="font-size:13.5px; color:#2b5431;">
+                    New to SIET Helpdesk?
+                    <a href="{% url 'accounts:register' %}" style="font-weight:700; color:#064b0d;">Create College Account</a>
+                </span>
+                <small style="font-size:11.5px; color:#4f7a54;">Allowed domains: @srishakthi.ac.in (Students) &middot; @siet.ac.in (Staff)</small>
             </div>
         </div>
     </div>

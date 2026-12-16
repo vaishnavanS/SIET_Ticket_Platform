@@ -1,36 +1,18 @@
 from django.contrib import admin
-from .models import UserProfile, TechnicianGroup, SiteEmailSetting, EmailQueue
+from .models import UserProfile, SiteEmailSetting, EmailQueue
 
 @admin.register(UserProfile)
 class UserProfileAdmin(admin.ModelAdmin):
-    list_display = ('user', 'role', 'is_active', 'is_suspended', 'max_active_tickets', 'created_at')
-    list_filter = ('role', 'is_active', 'is_suspended', 'created_at')
+    list_display = ('user', 'role', 'account_type', 'is_active', 'is_suspended', 'max_active_tickets', 'created_at')
+    list_filter = ('role', 'account_type', 'is_active', 'is_suspended', 'created_at')
     search_fields = ('user__username', 'user__email', 'user__first_name', 'user__last_name')
     readonly_fields = ('created_at', 'updated_at')
     fieldsets = (
-        ('User Info', {'fields': ('user', 'role')}),
-        ('Status', {'fields': ('is_active', 'is_suspended')}),
+        ('User Info', {'fields': ('user', 'role', 'account_type')}),
+        ('Status', {'fields': ('is_active', 'is_suspended', 'is_email_verified', 'requires_email_verification')}),
         ('Settings', {'fields': ('max_active_tickets',)}),
         ('Timestamps', {'fields': ('created_at', 'updated_at'), 'classes': ('collapse',)}),
     )
-
-@admin.register(TechnicianGroup)
-class TechnicianGroupAdmin(admin.ModelAdmin):
-    list_display = ('name', 'max_tickets_per_tech', 'get_technician_count', 'created_at')
-    list_filter = ('created_at',)
-    search_fields = ('name', 'description')
-    filter_horizontal = ('technicians',)
-    readonly_fields = ('created_at', 'updated_at')
-    fieldsets = (
-        ('Group Info', {'fields': ('name', 'description')}),
-        ('Settings', {'fields': ('max_tickets_per_tech', 'technicians')}),
-        ('Timestamps', {'fields': ('created_at', 'updated_at'), 'classes': ('collapse',)}),
-    )
-    
-    def get_technician_count(self, obj):
-        return obj.technicians.count()
-    get_technician_count.short_description = 'Number of Technicians'
-
 
 @admin.register(SiteEmailSetting)
 class SiteEmailSettingAdmin(admin.ModelAdmin):
@@ -50,5 +32,4 @@ class EmailQueueAdmin(admin.ModelAdmin):
         count = queryset.filter(status='failed').update(status='pending', attempts=0)
         self.message_user(request, f"Marked {count} failed email(s) for retry.")
     retry_failed_emails.short_description = "Retry selected failed emails"
-
 

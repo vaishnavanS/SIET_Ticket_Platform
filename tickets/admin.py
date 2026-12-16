@@ -1,14 +1,35 @@
 from django.contrib import admin
-from .models import Category, Ticket, TicketComment, TicketHistory
+from .models import Category, CampusLocation, CampusSubLocation, IssuePreset, Ticket, TicketComment, TicketHistory
+
+
+@admin.register(CampusLocation)
+class CampusLocationAdmin(admin.ModelAdmin):
+    list_display = ('name', 'code', 'is_active', 'created_at')
+    list_filter = ('is_active',)
+    search_fields = ('name', 'code')
+
+
+@admin.register(CampusSubLocation)
+class CampusSubLocationAdmin(admin.ModelAdmin):
+    list_display = ('name', 'campus_location', 'sub_type', 'order', 'is_active')
+    list_filter = ('campus_location', 'sub_type', 'is_active')
+    search_fields = ('name', 'campus_location__name')
+
+
+@admin.register(IssuePreset)
+class IssuePresetAdmin(admin.ModelAdmin):
+    list_display = ('title', 'category', 'default_urgency', 'order', 'is_active')
+    list_filter = ('category', 'default_urgency', 'is_active')
+    search_fields = ('title', 'default_description')
 
 @admin.register(Category)
 class CategoryAdmin(admin.ModelAdmin):
-    list_display = ('name', 'assigned_group', 'get_ticket_count', 'created_at')
-    list_filter = ('assigned_group', 'created_at')
+    list_display = ('name', 'incharge_instructor', 'get_ticket_count', 'created_at')
+    list_filter = ('incharge_instructor', 'created_at')
     search_fields = ('name', 'description')
     readonly_fields = ('created_at', 'updated_at')
     fieldsets = (
-        ('Category Info', {'fields': ('name', 'description', 'assigned_group')}),
+        ('Category Info', {'fields': ('name', 'description', 'incharge_instructor')}),
         ('Timestamps', {'fields': ('created_at', 'updated_at'), 'classes': ('collapse',)}),
     )
     
@@ -28,7 +49,7 @@ class TicketAdmin(admin.ModelAdmin):
     fieldsets = (
         ('Ticket Info', {'fields': ('ticket_number', 'title', 'description', 'location')}),
         ('Classification', {'fields': ('category', 'urgency')}),
-        ('Assignment', {'fields': ('reporter', 'assigned_technician', 'assigned_group')}),
+        ('Assignment', {'fields': ('reporter', 'assigned_instructor', 'assigned_technician')}),
         ('Status & Tracking', {'fields': ('status', 'created_at', 'assigned_at', 'resolved_at', 'updated_at')}),
         ('SLA & Compliance', {'fields': ('sla_response_time', 'sla_resolution_time', 'is_sla_breached', 'sla_breach_type')}),
         ('Attachments', {'fields': ('attachment',)}),
@@ -87,4 +108,3 @@ class TicketHistoryAdmin(admin.ModelAdmin):
     
     def has_delete_permission(self, request, obj=None):
         return False
-

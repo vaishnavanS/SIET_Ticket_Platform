@@ -1,0 +1,110 @@
+{% extends 'base_app.html' %}
+{% block title %}My Venue Bookings{% endblock %}
+
+{% block content %}
+<div class="page-heading">
+    <div>
+        <p class="eyebrow">VENUE RESERVATIONS</p>
+        <h1>{% if scope == 'all' and is_admin %}All Campus Venue Bookings{% else %}My Venue Bookings{% endif %}</h1>
+        <p>Manage upcoming reservations and review past classroom bookings.</p>
+    </div>
+    <div style="display:flex; gap:10px; flex-wrap:wrap;">
+        {% if is_admin %}
+            {% if scope == 'all' %}
+            <a href="{% url 'bookings:my_bookings' %}" class="secondary-button">Show Only Mine</a>
+            {% else %}
+            <a href="{% url 'bookings:my_bookings' %}?scope=all" class="secondary-button">View All Staff Bookings</a>
+            {% endif %}
+        {% endif %}
+        <a href="{% url 'bookings:index' %}" class="primary-button">{% icon 'plus' 15 %}<span>Book a Venue</span></a>
+    </div>
+</div>
+
+<section class="panel" style="margin-bottom:22px;">
+    <div class="panel-heading">
+        <h2>Upcoming Confirmed Bookings ({{ upcoming|length }})</h2>
+    </div>
+    <div class="table-responsive">
+        <table class="cards-mobile">
+            <thead>
+                <tr>
+                    <th>Venue</th>
+                    <th>Date</th>
+                    <th>Timings</th>
+                    <th>Booked By</th>
+                    <th>Purpose</th>
+                    <th>Action</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for b in upcoming %}
+                <tr>
+                    <td data-label="Venue"><strong>{{ b.venue.code }}</strong> <small class="text-muted">{{ b.venue.floor }}</small></td>
+                    <td data-label="Date">{{ b.booking_date|date:"M d, Y" }}</td>
+                    <td data-label="Timings">{{ b.start_time|time:"h:i A" }} - {{ b.end_time|time:"h:i A" }}</td>
+                    <td data-label="Booked By">
+                        <strong>{{ b.booked_by.get_full_name|default:b.booked_by.username }}</strong>
+                        <small style="display:block; color:var(--siet-muted);">{{ b.booked_by.email }}</small>
+                    </td>
+                    <td data-label="Purpose">{{ b.purpose }}</td>
+                    <td data-label="Action">
+                        <form method="post" action="{% url 'bookings:cancel' b.pk %}" onsubmit="return confirm('Cancel this venue booking?');">
+                            {% csrf_token %}
+                            <button type="submit" class="text-button delete-button">Cancel</button>
+                        </form>
+                    </td>
+                </tr>
+                {% empty %}
+                <tr>
+                    <td colspan="6" style="text-align:center; padding:28px; color:var(--siet-muted);">
+                        No upcoming bookings found.
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</section>
+
+<section class="panel">
+    <div class="panel-heading">
+        <h2>Past &amp; Cancelled History</h2>
+    </div>
+    <div class="table-responsive">
+        <table class="cards-mobile">
+            <thead>
+                <tr>
+                    <th>Venue</th>
+                    <th>Date</th>
+                    <th>Timings</th>
+                    <th>Booked By</th>
+                    <th>Purpose</th>
+                    <th>Status</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for b in past_or_cancelled %}
+                <tr>
+                    <td data-label="Venue"><strong>{{ b.venue.code }}</strong></td>
+                    <td data-label="Date">{{ b.booking_date|date:"M d, Y" }}</td>
+                    <td data-label="Timings">{{ b.start_time|time:"h:i A" }} - {{ b.end_time|time:"h:i A" }}</td>
+                    <td data-label="Booked By">{{ b.booked_by.get_full_name|default:b.booked_by.username }}</td>
+                    <td data-label="Purpose">{{ b.purpose }}</td>
+                    <td data-label="Status">
+                        {% if b.status == 'cancelled' %}
+                        <span class="pill pill-booked">Cancelled</span>
+                        {% else %}
+                        <span class="pill pill-closed">Completed</span>
+                        {% endif %}
+                    </td>
+                </tr>
+                {% empty %}
+                <tr>
+                    <td colspan="6" style="text-align:center; padding:24px; color:var(--siet-muted);">No booking history yet.</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</section>
+{% endblock %}

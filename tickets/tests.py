@@ -1,4 +1,4 @@
-from django.test import TestCase, Client
+from django.test import TestCase, Client, override_settings
 from django.contrib.auth.models import User
 from django.urls import reverse
 from accounts.models import UserProfile, UserRole, TechnicianGroup
@@ -150,6 +150,67 @@ class FormBuilderTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'Dynamic Form Studio')
 
+    def test_category_routing_is_separate_from_form_builder(self):
+        from tickets.models import Category
+
+        instructor = User.objects.create_user(username='routing_instructor', password='Password123!')
+        instructor.profile.role = UserRole.INSTRUCTOR
+        instructor.profile.save()
+        category = Category.objects.create(name='Routing Test Category')
+        self.client.login(username='admin_builder', password='Password123!')
+
+        response = self.client.get(reverse('tickets:form_builder'))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Category Routing')
+        self.assertNotContains(response, 'Problem Category Routing')
+
+        response = self.client.get(reverse('accounts:admin_categories'))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Issue Titles')
+
+        response = self.client.post(reverse('accounts:admin_category_update', kwargs={'cat_id': category.pk}), {
+            'incharge_instructor': instructor.pk,
+        })
+        self.assertEqual(response.status_code, 302)
+        category.refresh_from_db()
+        self.assertEqual(category.incharge_instructor, instructor)
+
+    def test_instructor_allocates_technician_after_ticket_arrives(self):
+        instructor = User.objects.create_user(username='ticket_instructor', password='Password123!')
+        instructor.profile.role = UserRole.INSTRUCTOR
+        instructor.profile.save()
+        technician = User.objects.create_user(username='ticket_technician', password='Password123!')
+        technician.profile.role = UserRole.TECHNICIAN
+        technician.profile.save()
+        reporter = User.objects.create_user(username='ticket_reporter', password='Password123!')
+        reporter.profile.role = UserRole.NORMAL_USER
+        reporter.profile.save()
+        category = Category.objects.create(
+            name='Instructor Allocation Category',
+            incharge_instructor=instructor,
+        )
+        ticket = Ticket.objects.create(
+            title='New support request',
+            description='Needs technical review',
+            category=category,
+            reporter=reporter,
+            location='Main Block',
+        )
+
+        self.client.login(username='ticket_instructor', password='Password123!')
+        response = self.client.get(reverse('accounts:instructor_dashboard'))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'ticket_technician')
+
+        response = self.client.post(
+            reverse('accounts:allocate_technician', kwargs={'ticket_id': ticket.pk}),
+            {'technician': technician.pk},
+        )
+        self.assertEqual(response.status_code, 302)
+        ticket.refresh_from_db()
+        self.assertEqual(ticket.assigned_technician, technician)
+        self.assertEqual(ticket.status, TicketStatus.IN_PROGRESS)
+
     def test_add_and_edit_form_field_with_glpi_conditions(self):
         from tickets.models import IssueFormField
         self.client.login(username='admin_builder', password='Password123!')
@@ -225,22 +286,21 @@ class FormBuilderTests(TestCase):
         self.assertFalse(IssueFormField.objects.filter(pk=field2.pk).exists())
 
     def test_technician_group_routing_update(self):
-        from accounts.models import TechnicianGroup
+        """Admin maps issue categories directly to an Incharge Instructor."""
         self.client.login(username='admin_builder', password='Password123!')
-        
-        cat = Category.objects.create(name='Exam SEB Issue')
-        grp = TechnicianGroup.objects.create(name='Exam Tech Support')
 
-        post_routing = {
-            'action': 'update_routing',
-            'category_id': cat.id,
-            'group_id': grp.id,
-        }
-        res = self.client.post(reverse('tickets:form_builder'), post_routing)
+        cat = Category.objects.create(name='Exam SEB Issue')
+        incharge = User.objects.create_user(username='seb_incharge', email='seb@siet.ac.in', password='Password123!')
+        incharge.profile.role = UserRole.INSTRUCTOR
+        incharge.profile.save()
+
+        res = self.client.post(reverse('accounts:admin_category_update', kwargs={'cat_id': cat.pk}), {
+            'incharge_instructor': incharge.pk,
+        })
         self.assertEqual(res.status_code, 302)
 
         cat.refresh_from_db()
-        self.assertEqual(cat.assigned_group, grp)
+        self.assertEqual(cat.incharge_instructor, incharge)
 
     def test_category_specific_field_and_service_catalog(self):
         from tickets.models import Category, IssueFormField, ServiceCatalogItem
@@ -381,15 +441,15 @@ class FormBuilderTests(TestCase):
         user.profile.role = UserRole.NORMAL_USER
         user.profile.save()
 
-        # Create technician in Network Support Group
-        tech = User.objects.create_user(username='net_tech1', password='Password123!')
-        tech.profile.role = UserRole.TECHNICIAN
-        tech.profile.save()
-        net_grp = TechnicianGroup.objects.get(name='Network Support Group')
-        net_grp.technicians.add(tech)
+        # Create incharge instructor for Network Issue
+        incharge = User.objects.create_user(username='net_incharge1', email='netinc@siet.ac.in', password='Password123!')
+        incharge.profile.role = UserRole.INSTRUCTOR
+        incharge.profile.save()
 
         self.client.login(username='student1', password='Password123!')
         net_cat = Category.objects.get(name='Network Issue')
+        net_cat.incharge_instructor = incharge
+        net_cat.save()
 
         # Submit ticket
         post_data = {
@@ -409,8 +469,8 @@ class FormBuilderTests(TestCase):
         created_ticket = Ticket.objects.filter(reporter=user).first()
         self.assertIsNotNone(created_ticket)
         self.assertEqual(created_ticket.category, net_cat)
-        self.assertIn(created_ticket.assigned_technician, net_grp.technicians.all())
-        self.assertEqual(created_ticket.assigned_group, net_grp)
+        self.assertEqual(created_ticket.assigned_instructor, incharge)
+        self.assertIsNone(created_ticket.assigned_technician)
 
 
         # Verify custom answers stored properly
@@ -982,7 +1042,13 @@ class SolutionHubTests(TestCase):
         cat = Category.objects.create(name='General Hardware')
         student = User.objects.create_user(username='campus_resident', password='Password123!')
 
-        # 3. Ticket with Hostel location
+        # 3. Ticket with Hostel location hands over to Incharge Instructor (not auto-assigned to technician)
+        incharge = User.objects.create_user(username='hw_incharge', email='hwincharge@siet.ac.in', password='Password123!')
+        incharge.profile.role = UserRole.INSTRUCTOR
+        incharge.profile.save()
+        cat.incharge_instructor = incharge
+        cat.save()
+
         ticket_hostel = Ticket.objects.create(
             title='Fan and LAN socket broken',
             description='Room socket not powering up',
@@ -990,25 +1056,17 @@ class SolutionHubTests(TestCase):
             reporter=student,
             location='Hostel Block C - Room 204'
         )
-        assigned_tech_1 = ticket_hostel.assign_to_technician()
+        assigned_incharge = ticket_hostel.assign_to_instructor()
         ticket_hostel.refresh_from_db()
-        self.assertEqual(assigned_tech_1, hostel_tech)
-        self.assertEqual(ticket_hostel.assigned_technician, hostel_tech)
-        self.assertEqual(ticket_hostel.assigned_group, hostel_grp)
+        self.assertEqual(assigned_incharge, incharge)
+        self.assertEqual(ticket_hostel.assigned_instructor, incharge)
+        self.assertIsNone(ticket_hostel.assigned_technician)
 
-        # 4. Ticket with Tech Park location
-        ticket_tp = Ticket.objects.create(
-            title='Projector HDMI cable faulty',
-            description='Projector flickering in Lab 3',
-            category=cat,
-            reporter=student,
-            location='Tech Park 2nd Floor - CS Lab 3'
-        )
-        assigned_tech_2 = ticket_tp.assign_to_technician()
-        ticket_tp.refresh_from_db()
-        self.assertEqual(assigned_tech_2, techpark_tech)
-        self.assertEqual(ticket_tp.assigned_technician, techpark_tech)
-        self.assertEqual(ticket_tp.assigned_group, techpark_grp)
+        # 4. Incharge manually allocates the technician
+        ticket_hostel.allocate_technician(hostel_tech, assigned_by=incharge)
+        ticket_hostel.refresh_from_db()
+        self.assertEqual(ticket_hostel.assigned_technician, hostel_tech)
+        self.assertEqual(ticket_hostel.status, TicketStatus.IN_PROGRESS)
 
 
 class CampusLocationAndRoutingTests(TestCase):
@@ -1125,11 +1183,16 @@ class CampusLocationAndRoutingTests(TestCase):
         self.assertEqual(ticket.location_details, 'VLSI Lab - Workbench 3')
         self.assertEqual(ticket.location, 'Tech Park - VLSI Lab - Workbench 3')
 
-        # Verify routed directly to Tech Park Technician Group and Lead
-        self.assertEqual(ticket.assigned_group, self.tp_group)
-        self.assertEqual(ticket.assigned_technician, self.tech_park_tech)
+        # Verify ticket composed location cleanly and awaits instructor allocation
+        self.assertIsNone(ticket.assigned_technician)
 
     def test_ticket_creation_in_hostel_routes_to_hostel_group(self):
+        incharge = User.objects.create_user(username='hostel_incharge', email='hostelinc@siet.ac.in', password='Password123!')
+        incharge.profile.role = UserRole.INSTRUCTOR
+        incharge.profile.save()
+        self.category.incharge_instructor = incharge
+        self.category.save()
+
         ticket = Ticket.objects.create(
             title='Hostel LAN dead',
             description='Port dead in room',
@@ -1138,12 +1201,12 @@ class CampusLocationAndRoutingTests(TestCase):
             campus_location=self.loc_hostel,
             location_details='Room 205',
         )
-        ticket.assign_to_technician()
+        ticket.assign_to_instructor()
         ticket.refresh_from_db()
 
         self.assertEqual(ticket.location, 'Boys Hostel - Room 205')
-        self.assertEqual(ticket.assigned_group, self.hostel_group)
-        self.assertEqual(ticket.assigned_technician, self.hostel_tech)
+        self.assertEqual(ticket.assigned_instructor, incharge)
+        self.assertIsNone(ticket.assigned_technician)
 
     def test_admin_edit_ticket_updates_campus_location(self):
         self.client.login(username='admin_loc', password='Password123!')
@@ -1226,7 +1289,332 @@ class CampusLocationAndRoutingTests(TestCase):
         self.assertIn('Still flickering on 1080p mode', last_comment.content)
 
 
+@override_settings(EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend')
+class FourRoleWorkflowPrivacyAndReopenTests(TestCase):
+    def setUp(self):
+        from django.core import mail
+        mail.outbox = []
+        self.client = Client()
 
+        self.admin = User.objects.create_superuser('admin_full', 'admin@siet.ac.in', 'Password123!', first_name='Chief', last_name='Admin')
+        self.admin.profile.role = UserRole.ADMIN
+        self.admin.profile.save()
+
+        self.incharge = User.objects.create_user('net_incharge_lead', 'incharge.net@siet.ac.in', 'Password123!', first_name='Suresh', last_name='Incharge')
+        self.incharge.profile.role = UserRole.INSTRUCTOR
+        self.incharge.profile.save()
+
+        self.tech = User.objects.create_user('net_field_tech', 'tech.net@siet.ac.in', 'Password123!', first_name='Karthik', last_name='Technician')
+        self.tech.profile.role = UserRole.TECHNICIAN
+        self.tech.profile.save()
+
+        self.student = User.objects.create_user('secret_student_99', 'secret.stu@srishakthi.ac.in', 'Password123!', first_name='Divya', last_name='Secret')
+        self.student.profile.role = UserRole.NORMAL_USER
+        self.student.profile.save()
+
+        self.category = Category.objects.create(name='Campus Network Issue', incharge_instructor=self.incharge)
+
+    def test_end_to_end_handover_anonymity_reopen_and_reporter_only_closure(self):
+        from django.core import mail
+        from tickets.models import TicketNotification
+
+        # 1. Student submits ticket -> handed over to Category Incharge by anonymized email
+        self.client.login(username='secret_student_99', password='Password123!')
+        res = self.client.post(reverse('tickets:create'), {
+            'title': 'Wi-Fi dropping in Seminar Hall',
+            'description': 'Signal disconnects every 2 minutes',
+            'category': self.category.pk,
+            'urgency': 'high',
+            'location': 'Block A - Seminar Hall',
+            'facing_issue_in': ['Network Issue'],
+            'problem_description': 'Signal disconnects every 2 minutes',
+        })
+        self.assertEqual(res.status_code, 302)
+        ticket = Ticket.objects.get(title='Wi-Fi dropping in Seminar Hall')
+        self.assertEqual(ticket.assigned_instructor, self.incharge)
+        self.assertIsNone(ticket.assigned_technician)
+
+        # Verify Incharge email was sent & DOES NOT leak reporter identity
+        incharge_emails = [m for m in mail.outbox if 'incharge.net@siet.ac.in' in m.to]
+        self.assertEqual(len(incharge_emails), 1)
+        self.assertNotIn('secret_student_99', incharge_emails[0].body)
+        self.assertNotIn('secret.stu@srishakthi.ac.in', incharge_emails[0].body)
+        self.assertNotIn('Divya', incharge_emails[0].body)
+
+        # 2. Incharge views ticket -> reporter identity strictly hidden, then allocates technician
+        self.client.login(username='net_incharge_lead', password='Password123!')
+        inst_detail = self.client.get(reverse('tickets:detail', kwargs={'pk': ticket.pk}))
+        self.assertEqual(inst_detail.status_code, 200)
+        self.assertContains(inst_detail, 'Anonymous Reporter')
+        self.assertNotContains(inst_detail, 'secret_student_99')
+        self.assertNotContains(inst_detail, 'secret.stu@srishakthi.ac.in')
+
+        alloc_res = self.client.post(reverse('tickets:allocate_technician', kwargs={'pk': ticket.pk}), {
+            'technician': self.tech.pk,
+        })
+        self.assertEqual(alloc_res.status_code, 302)
+        ticket.refresh_from_db()
+        self.assertEqual(ticket.assigned_technician, self.tech)
+        self.assertEqual(ticket.status, TicketStatus.IN_PROGRESS)
+
+        # Verify Technician email does NOT leak reporter identity
+        tech_emails = [m for m in mail.outbox if 'tech.net@siet.ac.in' in m.to]
+        self.assertEqual(len(tech_emails), 1)
+        self.assertNotIn('secret_student_99', tech_emails[0].body)
+        self.assertNotIn('Divya', tech_emails[0].body)
+
+        # 3. Technician views ticket -> reporter hidden; Technician CANNOT close ticket directly
+        self.client.login(username='net_field_tech', password='Password123!')
+        tech_detail = self.client.get(reverse('tickets:detail', kwargs={'pk': ticket.pk}))
+        self.assertEqual(tech_detail.status_code, 200)
+        self.assertContains(tech_detail, 'Anonymous Reporter')
+        self.assertNotContains(tech_detail, 'secret_student_99')
+        self.assertNotContains(tech_detail, 'secret.stu@srishakthi.ac.in')
+
+        close_attempt = self.client.post(reverse('tickets:update_status', kwargs={'pk': ticket.pk}), {
+            'status': TicketStatus.CLOSED,
+            'comment': 'Trying to close directly',
+        })
+        self.assertEqual(close_attempt.status_code, 302)
+        ticket.refresh_from_db()
+        self.assertNotEqual(ticket.status, TicketStatus.CLOSED)
+
+        # Technician marks Resolved for client confirmation
+        mail.outbox = []
+        resolve_res = self.client.post(reverse('tickets:update_status', kwargs={'pk': ticket.pk}), {
+            'status': TicketStatus.RESOLVED,
+            'comment': 'Replaced access point cable',
+        })
+        self.assertEqual(resolve_res.status_code, 302)
+        ticket.refresh_from_db()
+        self.assertEqual(ticket.status, TicketStatus.RESOLVED)
+
+        # Resolution email to reporter must NOT leak technician or incharge name/email
+        rep_emails = [m for m in mail.outbox if 'secret.stu@srishakthi.ac.in' in m.to]
+        self.assertEqual(len(rep_emails), 1)
+        self.assertNotIn('net_field_tech', rep_emails[0].body)
+        self.assertNotIn('Karthik', rep_emails[0].body)
+        self.assertNotIn('Suresh', rep_emails[0].body)
+
+        # 4. Reporter views ticket & my_tickets -> Incharge & Technician shown as Unknown
+        self.client.login(username='secret_student_99', password='Password123!')
+        stu_detail = self.client.get(reverse('tickets:detail', kwargs={'pk': ticket.pk}))
+        self.assertEqual(stu_detail.status_code, 200)
+        self.assertNotContains(stu_detail, 'net_field_tech')
+        self.assertNotContains(stu_detail, 'Karthik')
+        self.assertNotContains(stu_detail, 'net_incharge_lead')
+        self.assertNotContains(stu_detail, 'Suresh')
+
+        # 5. Reporter reopens -> notifies BOTH Incharge AND Technician via email and in-app
+        mail.outbox = []
+        reopen_res = self.client.post(reverse('tickets:confirm_resolution', kwargs={'pk': ticket.pk}), {
+            'action': 'reopen',
+            'reopen_reason': 'Wi-Fi still drops during video lecture',
+        })
+        self.assertEqual(reopen_res.status_code, 302)
+        ticket.refresh_from_db()
+        self.assertEqual(ticket.status, TicketStatus.IN_PROGRESS)
+
+        reopen_to = {addr for m in mail.outbox for addr in m.to}
+        self.assertIn('incharge.net@siet.ac.in', reopen_to)
+        self.assertIn('tech.net@siet.ac.in', reopen_to)
+        for m in mail.outbox:
+            self.assertNotIn('secret_student_99', m.body)
+            self.assertNotIn('Divya', m.body)
+
+        self.assertTrue(TicketNotification.objects.filter(recipient=self.incharge, ticket=ticket, notification_type='reopened').exists())
+        self.assertTrue(TicketNotification.objects.filter(recipient=self.tech, ticket=ticket, notification_type='reopened').exists())
+
+        # 6. Admin sees FULL identities of reporter, incharge, and technician
+        self.client.login(username='admin_full', password='Password123!')
+        adm_detail = self.client.get(reverse('tickets:detail', kwargs={'pk': ticket.pk}))
+        self.assertEqual(adm_detail.status_code, 200)
+        self.assertContains(adm_detail, 'Divya Secret')
+        self.assertContains(adm_detail, 'Suresh Incharge')
+        self.assertContains(adm_detail, 'Karthik Technician')
+
+        # 7. Reporter finally confirms & closes ticket
+        self.client.login(username='secret_student_99', password='Password123!')
+        close_res = self.client.post(reverse('tickets:confirm_resolution', kwargs={'pk': ticket.pk}), {
+            'action': 'confirm_close',
+        })
+        self.assertEqual(close_res.status_code, 302)
+        ticket.refresh_from_db()
+        self.assertEqual(ticket.status, TicketStatus.CLOSED)
+
+    def test_zero_typing_issue_creation_with_tech_park_venue_classroom_and_admin_crud(self):
+        from tickets.models import CampusSubLocation, IssuePreset
+
+        # 1. Default seeding populates Tech Park with all Venue Booking classrooms (1A-3C)
+        CampusSubLocation.ensure_default_locations_and_rooms()
+        IssuePreset.ensure_default_presets()
+
+        tech_park = CampusLocation.objects.get(name='Tech Park')
+        tp_rooms = list(tech_park.sub_locations.values_list('name', flat=True))
+        for code in ['1A', '1B', '1C', '1D', '2A', '2B', '2C', '2D', '3A', '3B', '3C']:
+            self.assertIn(code, tp_rooms)
+
+        room_2b = tech_park.sub_locations.get(name='2B')
+        net_cat = Category.objects.get(name='Network Issue')
+        net_cat.incharge_instructor = self.incharge
+        net_cat.save()
+        wifi_preset = IssuePreset.objects.filter(category=net_cat, is_active=True).first()
+        self.assertIsNotNone(wifi_preset)
+
+        # 2. Student submits ticket with ZERO typing (only clicks category, preset, Tech Park -> 2B, urgency)
+        self.client.login(username='secret_student_99', password='Password123!')
+        res = self.client.post(reverse('tickets:create'), {
+            'category': net_cat.pk,
+            'issue_preset': wifi_preset.pk,
+            'campus_location': tech_park.pk,
+            'sub_location': room_2b.pk,
+            'urgency': 'high',
+        })
+        self.assertEqual(res.status_code, 302)
+
+        t = Ticket.objects.filter(reporter=self.student, title=wifi_preset.title).first()
+        self.assertIsNotNone(t)
+        self.assertEqual(t.location, 'Tech Park - 2B')
+        self.assertEqual(t.description, wifi_preset.default_description)
+        self.assertEqual(t.assigned_instructor, self.incharge)
+
+        # 3. Admin can add, edit, and remove sub-locations under Tech Park AND clickable issue options
+        self.client.login(username='admin_full', password='Password123!')
+        add_sub = self.client.post(reverse('tickets:admin_locations'), {
+            'action': 'add_sub_location',
+            'location_id': tech_park.pk,
+            'sub_name': '3D',
+            'sub_type': 'classroom',
+        })
+        self.assertEqual(add_sub.status_code, 302)
+        sub_3d = CampusSubLocation.objects.get(campus_location=tech_park, name='3D')
+
+        del_sub = self.client.post(reverse('tickets:admin_locations'), {
+            'action': 'delete_sub_location',
+            'sub_location_id': sub_3d.pk,
+        })
+        self.assertEqual(del_sub.status_code, 302)
+        self.assertFalse(CampusSubLocation.objects.filter(pk=sub_3d.pk).exists())
+
+        add_preset = self.client.post(reverse('accounts:admin_issue_presets'), {
+            'action': 'add',
+            'category_id': net_cat.pk,
+            'title': 'DNS Login Portal Not Opening',
+            'default_description': 'Captive portal login page does not load on campus Wi-Fi.',
+            'default_urgency': 'high',
+        })
+        self.assertEqual(add_preset.status_code, 302)
+        new_p = IssuePreset.objects.get(category=net_cat, title='DNS Login Portal Not Opening')
+
+        del_preset = self.client.post(reverse('accounts:admin_issue_presets'), {
+            'action': 'delete',
+            'preset_id': new_p.pk,
+        })
+        self.assertEqual(del_preset.status_code, 302)
+        self.assertFalse(IssuePreset.objects.filter(pk=new_p.pk).exists())
+
+    def test_automatic_backend_priority_escalates_only_when_multiple_people_affected(self):
+        from tickets.models import CampusSubLocation, IssuePreset
+        from tickets.services import recalculate_category_priority
+
+        CampusSubLocation.ensure_default_locations_and_rooms()
+        IssuePreset.ensure_default_presets()
+
+        tech_park = CampusLocation.objects.get(name='Tech Park')
+        room_1a = CampusSubLocation.objects.get(campus_location=tech_park, name='1A')
+        other_cat = Category.objects.create(name='Furniture & Seating', description='Desk / chair issues')
+
+        # Create 4 distinct normal users
+        users = [self.student]
+        for idx in range(2, 5):
+            u = User.objects.create_user(
+                username=f'stu_impact_{idx}',
+                email=f'stu_impact_{idx}@srishakthi.ac.in',
+                password='Password123!',
+            )
+            u.profile.role = UserRole.NORMAL_USER
+            u.profile.is_email_verified = True
+            u.profile.save()
+            users.append(u)
+
+        # Issue page must NOT show manual urgency picker buttons to users
+        self.client.login(username=self.student.username, password='Password123!')
+        get_res = self.client.get(reverse('tickets:create'))
+        self.assertEqual(get_res.status_code, 200)
+        self.assertNotContains(get_res, 'selectUrgency(')
+        self.assertContains(get_res, 'Smart Impact Priority')
+
+        # 1) Single user tries to spoof urgency='critical' -> backend forces LOW
+        self.client.post(reverse('tickets:create'), {
+            'category': self.category.pk,
+            'campus_location': tech_park.pk,
+            'sub_location': room_1a.pk,
+            'title': 'WiFi down in 1A',
+            'urgency': 'critical',
+        })
+        t1 = Ticket.objects.filter(category=self.category, reporter=users[0]).latest('id')
+        self.assertEqual(t1.urgency, TicketUrgency.LOW)
+
+        # 2) Same user submits a duplicate ticket -> still 1 distinct person -> stays LOW (anti-spam)
+        self.client.post(reverse('tickets:create'), {
+            'category': self.category.pk,
+            'campus_location': tech_park.pk,
+            'sub_location': room_1a.pk,
+            'title': 'WiFi still down in 1A',
+            'urgency': 'high',
+        })
+        t1.refresh_from_db()
+        self.assertEqual(t1.urgency, TicketUrgency.LOW)
+
+        # 3) 2nd distinct user reports in same category -> escalates active tickets to MEDIUM
+        self.client.login(username=users[1].username, password='Password123!')
+        self.client.post(reverse('tickets:create'), {
+            'category': self.category.pk,
+            'campus_location': tech_park.pk,
+            'sub_location': room_1a.pk,
+            'title': 'Cannot connect to campus WiFi',
+        })
+        t1.refresh_from_db()
+        t2 = Ticket.objects.filter(category=self.category, reporter=users[1]).latest('id')
+        self.assertEqual(t1.urgency, TicketUrgency.MEDIUM)
+        self.assertEqual(t2.urgency, TicketUrgency.MEDIUM)
+
+        # Another category with only 1 user affected remains LOW
+        self.client.post(reverse('tickets:create'), {
+            'category': other_cat.pk,
+            'campus_location': tech_park.pk,
+            'sub_location': room_1a.pk,
+            'title': 'Broken bench',
+        })
+        t_other = Ticket.objects.filter(category=other_cat).latest('id')
+        self.assertEqual(t_other.urgency, TicketUrgency.LOW)
+
+        # 4) 3rd & 4th distinct users report in Network -> escalates ALL active Network tickets to HIGH
+        for u in users[2:]:
+            self.client.login(username=u.username, password='Password123!')
+            self.client.post(reverse('tickets:create'), {
+                'category': self.category.pk,
+                'campus_location': tech_park.pk,
+                'sub_location': room_1a.pk,
+                'title': 'Campus WiFi outage',
+            })
+        t1.refresh_from_db()
+        t2.refresh_from_db()
+        t4 = Ticket.objects.filter(category=self.category, reporter=users[3]).latest('id')
+        self.assertEqual(t1.urgency, TicketUrgency.HIGH)
+        self.assertEqual(t2.urgency, TicketUrgency.HIGH)
+        self.assertEqual(t4.urgency, TicketUrgency.HIGH)
+        self.assertTrue(TicketHistory.objects.filter(ticket=t1, field_name='Priority (Auto)').exists())
+
+        # Unrelated category with 1 user is STILL LOW
+        t_other.refresh_from_db()
+        self.assertEqual(t_other.urgency, TicketUrgency.LOW)
+
+        # 5) Once 3 users' tickets are closed, the 1 remaining active ticket de-escalates back to LOW
+        Ticket.objects.filter(category=self.category, reporter__in=users[1:]).update(status=TicketStatus.CLOSED)
+        recalculate_category_priority(self.category)
+        t1.refresh_from_db()
+        self.assertEqual(t1.urgency, TicketUrgency.LOW)
 
 
 

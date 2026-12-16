@@ -6,22 +6,48 @@ from django.utils import timezone
 class UserRole(models.TextChoices):
     """User role choices"""
     ADMIN = 'admin', 'Admin'
+    INSTRUCTOR = 'instructor', 'Instructor'
     TECHNICIAN = 'technician', 'Technician'
     NORMAL_USER = 'normal_user', 'Normal User'
+
+
+class AccountType(models.TextChoices):
+    """Domain-derived institutional account classification"""
+    STUDENT = 'student', 'Student'
+    TEACHER = 'teacher', 'Teacher'
+    STAFF = 'staff', 'Staff'
 
 
 class UserProfile(models.Model):
     """Extended user profile with role and metadata"""
     user = models.OneToOneField(User, on_delete=models.CASCADE, related_name='profile')
     role = models.CharField(max_length=20, choices=UserRole.choices, default=UserRole.NORMAL_USER)
+    account_type = models.CharField(max_length=20, choices=AccountType.choices, default=AccountType.STUDENT)
     is_active = models.BooleanField(default=True)
     is_suspended = models.BooleanField(default=False)
     max_active_tickets = models.IntegerField(default=8, help_text="Maximum active tickets allowed for technician")
     phone_number = models.CharField(max_length=20, blank=True, default='')
     department = models.CharField(max_length=100, blank=True, default='')
     is_email_verified = models.BooleanField(default=False)
+    requires_email_verification = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+
+    @property
+    def is_admin_role(self):
+        return self.role == UserRole.ADMIN or self.user.is_staff
+
+    @property
+    def is_instructor_role(self):
+        return self.role == UserRole.INSTRUCTOR
+
+    @property
+    def is_technician_role(self):
+        return self.role == UserRole.TECHNICIAN
+
+    @property
+    def is_normal_role(self):
+        return self.role == UserRole.NORMAL_USER
     
     def get_initials(self):
         if self.user.first_name and self.user.last_name:

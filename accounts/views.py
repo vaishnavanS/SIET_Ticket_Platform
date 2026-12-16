@@ -12,9 +12,10 @@ from django.contrib.auth.views import PasswordResetView, PasswordResetConfirmVie
 from django.db.models import Count, Q
 from django.core.cache import cache
 from django.core.paginator import Paginator
-from .forms import AdminUserCreationForm, TechnicianGroupForm, CategoryForm
-from .models import UserProfile, UserRole, TechnicianGroup
+from .forms import AdminUserCreationForm, SelfRegistrationForm, CategoryForm, classify_college_email
+from .models import UserProfile, UserRole, AccountType
 from tickets.models import Category, Ticket, TicketStatus
+from tickets.privacy import get_display_reporter, get_display_technician
 
 logger = logging.getLogger(__name__)
 
@@ -35,7 +36,41 @@ def admin_required(view_func):
     """Allow only active users with the application admin role."""
     @login_required(login_url='accounts:login')
     def wrapped_view(request, *args, **kwargs):
-        if not request.user.is_staff or request.user.profile.role != UserRole.ADMIN:
+        profile = getattr(request.user, 'profile', None)
+        if not request.user.is_staff or not profile or profile.role != UserRole.ADMIN:
+            return redirect('accounts:dashboard')
+        return view_func(request, *args, **kwargs)
+    return wrapped_view
+
+
+def instructor_required(view_func):
+    """Allow only active users with the Instructor (Incharge) role."""
+    @login_required(login_url='accounts:login')
+    def wrapped_view(request, *args, **kwargs):
+        profile = getattr(request.user, 'profile', None)
+        if not profile or profile.role != UserRole.INSTRUCTOR:
+            return redirect('accounts:dashboard')
+        return view_func(request, *args, **kwargs)
+    return wrapped_view
+
+
+def technician_required(view_func):
+    """Allow only active users with the Technician role."""
+    @login_required(login_url='accounts:login')
+    def wrapped_view(request, *args, **kwargs):
+        profile = getattr(request.user, 'profile', None)
+        if not profile or profile.role != UserRole.TECHNICIAN:
+            return redirect('accounts:dashboard')
+        return view_func(request, *args, **kwargs)
+    return wrapped_view
+
+
+def normal_user_required(view_func):
+    """Allow only users whose active role is Normal User on the normal dashboard."""
+    @login_required(login_url='accounts:login')
+    def wrapped_view(request, *args, **kwargs):
+        profile = getattr(request.user, 'profile', None)
+        if not profile or profile.role != UserRole.NORMAL_USER:
             return redirect('accounts:dashboard')
         return view_func(request, *args, **kwargs)
     return wrapped_view
@@ -81,24 +116,39 @@ def login_view(request):
         entered_username = username
         password = request.POST.get('password', '')
 
-        # Try to authenticate with username or email
+        # Try to authenticate with username or college email (case-insensitive)
         user = None
         if '@' in username:
-            try:
-                user_obj = User.objects.get(email=username)
+            user_obj = User.objects.filter(email__iexact=username).first()
+            if user_obj:
                 user = authenticate(request, username=user_obj.username, password=password)
-            except User.DoesNotExist:
-                user = None
         else:
             user = authenticate(request, username=username, password=password)
 
         if user is not None:
-            # Check if user is active and not suspended
+            # Check if user is active, not suspended, and complies with college domain rules
             try:
                 profile = user.profile
                 if not profile.is_active or profile.is_suspended:
                     messages.error(request, 'Your account is inactive or suspended. Please contact admin.')
                     return redirect('accounts:login')
+                # Enforce allowed college domains (@srishakthi.ac.in / @siet.ac.in) for non-admin accounts with an email
+                is_admin_acct = user.is_staff or profile.role == UserRole.ADMIN
+                if not is_admin_acct and user.email and not classify_college_email(user.email):
+                    messages.error(
+                        request,
+                        'Only official @srishakthi.ac.in (Students) and @siet.ac.in (Staff) email accounts are permitted to sign in.'
+                    )
+                    return render(request, 'accounts/login.html', {'entered_username': entered_username})
+                if profile.requires_email_verification and not profile.is_email_verified:
+                    messages.error(
+                        request,
+                        'Please verify your college email address using the link sent to your inbox before signing in.'
+                    )
+                    return render(request, 'accounts/login.html', {
+                        'entered_username': entered_username,
+                        'unverified_email': user.email,
+                    })
             except UserProfile.DoesNotExist:
                 messages.error(request, 'User profile not found. Please contact admin.')
                 return redirect('accounts:login')
@@ -165,12 +215,54 @@ def logout_view(request):
     return redirect('accounts:login')
 
 
+@require_http_methods(["GET", "POST"])
+@csrf_protect
+def register_view(request):
+    """Self-service college account registration restricted to @srishakthi.ac.in and @siet.ac.in."""
+    if request.user.is_authenticated:
+        return redirect('accounts:dashboard')
+
+    form = SelfRegistrationForm(request.POST or None)
+    if request.method == 'POST' and form.is_valid():
+        user = form.save()
+        success, msg = send_verification_email(request, user)
+        account_label = user.profile.get_account_type_display()
+        if success:
+            messages.success(
+                request,
+                f"Account created ({account_label})! A verification link has been sent to {user.email}. Please verify your email before logging in."
+            )
+        else:
+            messages.warning(
+                request,
+                f"Account created ({account_label}), but email delivery failed: {msg}. Please contact admin or retry verification."
+            )
+        return redirect('accounts:login')
+
+    return render(request, 'accounts/register.html', {'form': form})
+
+
+@require_http_methods(["POST"])
+@csrf_protect
+def resend_verification_view(request):
+    """Resend email verification link for unverified self-registered users."""
+    email = (request.POST.get('email') or '').strip().lower()
+    if email:
+        user = User.objects.filter(email__iexact=email).select_related('profile').first()
+        if user and hasattr(user, 'profile') and not user.profile.is_email_verified and not user.profile.is_suspended:
+            send_verification_email(request, user)
+    messages.info(request, "If that unverified college email is registered, a fresh verification link has been queued.")
+    return redirect('accounts:login')
+
+
 @login_required(login_url='accounts:login')
 def dashboard_view(request):
     """Send each authenticated user to their role dashboard."""
     role = request.user.profile.role
     if role == UserRole.ADMIN:
         return redirect('accounts:admin_dashboard')
+    if role == UserRole.INSTRUCTOR:
+        return redirect('accounts:instructor_dashboard')
     if role == UserRole.TECHNICIAN:
         return redirect('accounts:technician_dashboard')
     return redirect('accounts:user_dashboard')
@@ -192,11 +284,12 @@ def admin_dashboard(request):
     ]
     context = {
         'user_count': User.objects.count(),
+        'instructor_count': UserProfile.objects.filter(role=UserRole.INSTRUCTOR).count(),
         'technician_count': UserProfile.objects.filter(role=UserRole.TECHNICIAN).count(),
         'open_count': Ticket.objects.filter(status=TicketStatus.OPEN).count(),
         'breached_count': Ticket.objects.filter(is_sla_breached=True).count(),
         'recent_users': User.objects.select_related('profile').order_by('-date_joined')[:8],
-        'recent_tickets': Ticket.objects.select_related('reporter', 'assigned_technician').order_by('-created_at')[:8],
+        'recent_tickets': Ticket.objects.select_related('reporter', 'assigned_instructor', 'assigned_technician').order_by('-created_at')[:8],
         'status_counts': status_counts,
         'urgency_counts': urgency_counts,
         'total_tickets': Ticket.objects.count(),
@@ -216,34 +309,28 @@ def admin_create_user(request):
 
 @admin_required
 def admin_users(request):
-    users_qs = User.objects.select_related('profile').prefetch_related('technician_groups').exclude(username='deleted_user').order_by('username')
+    users_qs = User.objects.select_related('profile').exclude(username='deleted_user').order_by('username')
 
     # Counts for quick filter pills
     all_users = User.objects.select_related('profile').exclude(username='deleted_user')
     total_count = all_users.count()
     admin_count = all_users.filter(profile__role=UserRole.ADMIN).count()
+    instructor_count = all_users.filter(profile__role=UserRole.INSTRUCTOR).count()
     tech_count = all_users.filter(profile__role=UserRole.TECHNICIAN).count()
     user_count = all_users.filter(profile__role=UserRole.NORMAL_USER).count()
     suspended_count = all_users.filter(profile__is_suspended=True).count()
 
     selected_role = request.GET.get('role', '').strip()
     selected_status = request.GET.get('status', '').strip()
-    selected_group = request.GET.get('group', '').strip()
     search_query = request.GET.get('q', '').strip()
 
-    if selected_role in [UserRole.ADMIN, UserRole.TECHNICIAN, UserRole.NORMAL_USER]:
+    if selected_role in [UserRole.ADMIN, UserRole.INSTRUCTOR, UserRole.TECHNICIAN, UserRole.NORMAL_USER]:
         users_qs = users_qs.filter(profile__role=selected_role)
 
     if selected_status == 'active':
         users_qs = users_qs.filter(profile__is_suspended=False)
     elif selected_status == 'suspended':
         users_qs = users_qs.filter(profile__is_suspended=True)
-
-    if selected_group:
-        try:
-            users_qs = users_qs.filter(technician_groups__id=int(selected_group))
-        except ValueError:
-            pass
 
     if search_query:
         from django.db.models import Q
@@ -254,8 +341,6 @@ def admin_users(request):
             Q(email__icontains=search_query)
         ).distinct()
 
-    technician_groups = TechnicianGroup.objects.all()
-
     paginator = Paginator(users_qs, 20)  # 20 users per page
     page_number = request.GET.get('page')
     users_page = paginator.get_page(page_number)
@@ -265,15 +350,15 @@ def admin_users(request):
         'page_obj': users_page,
         'selected_role': selected_role,
         'selected_status': selected_status,
-        'selected_group': selected_group,
         'search_query': search_query,
         'total_count': total_count,
         'admin_count': admin_count,
+        'instructor_count': instructor_count,
         'tech_count': tech_count,
         'user_count': user_count,
         'suspended_count': suspended_count,
-        'technician_groups': technician_groups,
         'role_choices': UserRole.choices,
+        'account_type_choices': AccountType.choices,
     }
     return render(request, 'accounts/admin_users.html', context)
 
@@ -299,8 +384,10 @@ def admin_user_action(request, user_id, action):
 
         try:
             with transaction.atomic():
-                # 1. Unassign user from any tickets where they were assigned as technician
+                # 1. Unassign user from any tickets/categories where they were technician or incharge instructor
                 Ticket.objects.filter(assigned_technician=user).update(assigned_technician=None)
+                Ticket.objects.filter(assigned_instructor=user).update(assigned_instructor=None)
+                Category.objects.filter(incharge_instructor=user).update(incharge_instructor=None)
 
                 # 2. Delete user's personal notifications
                 TicketNotification.objects.filter(recipient=user).delete()
@@ -371,6 +458,62 @@ def admin_user_action(request, user_id, action):
             user.profile.is_suspended = False
             user.profile.save(update_fields=['is_suspended', 'updated_at'])
         messages.success(request, f"User '{user.username}' has been activated.")
+    elif action == 'edit_user':
+        first_name = request.POST.get('first_name', '').strip()
+        last_name = request.POST.get('last_name', '').strip()
+        email = request.POST.get('email', '').strip().lower()
+        department = request.POST.get('department', '').strip()
+        phone_number = request.POST.get('phone_number', '').strip()
+        new_role = request.POST.get('role', '').strip()
+        new_account_type = request.POST.get('account_type', '').strip()
+
+        if email and User.objects.filter(email__iexact=email).exclude(pk=user.pk).exists():
+            messages.error(request, f"Another account already uses the email '{email}'.")
+            return redirect('accounts:admin_users')
+
+        user.first_name = first_name
+        user.last_name = last_name
+        user.email = email
+        valid_roles = dict(UserRole.choices)
+        valid_types = dict(AccountType.choices)
+
+        profile, _ = UserProfile.objects.get_or_create(user=user)
+        if new_role in valid_roles:
+            profile.role = new_role
+            user.is_staff = (new_role == UserRole.ADMIN)
+        if new_account_type in valid_types:
+            profile.account_type = new_account_type
+        elif email:
+            detected = classify_college_email(email)
+            if detected:
+                profile.account_type = detected
+        profile.department = department
+        profile.phone_number = phone_number
+        if email:
+            profile.is_email_verified = True
+            profile.requires_email_verification = False
+        user.save()
+        profile.save()
+        messages.success(request, f"Account '{user.username}' updated successfully.")
+    elif action == 'change_role':
+        new_role = request.POST.get('role', '').strip()
+        new_account_type = request.POST.get('account_type', '').strip()
+        valid_roles = dict(UserRole.choices)
+        valid_account_types = dict(AccountType.choices)
+        if new_role not in valid_roles:
+            messages.error(request, "Invalid role selected.")
+        else:
+            profile, _ = UserProfile.objects.get_or_create(user=user)
+            old_role = profile.role
+            profile.role = new_role
+            if new_account_type in valid_account_types:
+                profile.account_type = new_account_type
+            profile.save()
+            user.is_staff = (new_role == UserRole.ADMIN)
+            user.save(update_fields=['is_staff'])
+            if old_role == UserRole.TECHNICIAN and new_role != UserRole.TECHNICIAN:
+                user.technician_groups.clear()
+            messages.success(request, f"Updated '{user.username}' role to {valid_roles[new_role]}.")
     elif action == 'reset_password':
         new_password = request.POST.get('new_password', '').strip()
         if len(new_password) < 8:
@@ -384,66 +527,136 @@ def admin_user_action(request, user_id, action):
 
 @admin_required
 @require_http_methods(['GET', 'POST'])
-def admin_groups(request):
-    if request.method == 'POST':
-        action = request.POST.get('action', 'create')
-        if action == 'create':
-            form = TechnicianGroupForm(request.POST)
-            if form.is_valid():
-                group = form.save()
-                cat_ids = request.POST.getlist('categories')
-                if cat_ids:
-                    Category.objects.filter(id__in=cat_ids).update(assigned_group=group)
-                messages.success(request, f"Technician group '{group.name}' created successfully.")
-                return redirect('accounts:admin_groups')
-            else:
-                messages.error(request, "Please correct the errors in the create group form.")
-        elif action == 'edit':
-            group_id = request.POST.get('group_id')
-            group = get_object_or_404(TechnicianGroup, pk=group_id)
-            form = TechnicianGroupForm(request.POST, instance=group)
-            if form.is_valid():
-                form.save()
-                cat_ids = request.POST.getlist('categories')
-                Category.objects.filter(assigned_group=group).update(assigned_group=None)
-                if cat_ids:
-                    Category.objects.filter(id__in=cat_ids).update(assigned_group=group)
-                messages.success(request, f"Technician group '{group.name}' updated successfully.")
-                return redirect('accounts:admin_groups')
-            else:
-                messages.error(request, "Failed to update technician group.")
-        elif action == 'delete':
-            group_id = request.POST.get('group_id')
-            group = get_object_or_404(TechnicianGroup, pk=group_id)
-            name = group.name
-            group.delete()
-            messages.success(request, f"Technician group '{name}' deleted successfully.")
-            return redirect('accounts:admin_groups')
+def admin_groups_redirect(request):
+    return redirect('accounts:admin_categories')
 
-    form = TechnicianGroupForm()
-    from tickets.models import CampusLocation
-    groups = TechnicianGroup.objects.prefetch_related('technicians', 'categories', 'campus_locations').all()
-    all_categories = Category.objects.all()
-    all_technicians = User.objects.filter(profile__role=UserRole.TECHNICIAN, profile__is_active=True)
-    all_locations = CampusLocation.objects.filter(is_active=True).order_by('name')
-    return render(request, 'accounts/admin_groups.html', {
-        'form': form,
-        'groups': groups,
-        'all_categories': all_categories,
-        'all_technicians': all_technicians,
-        'all_locations': all_locations,
-    })
 
 
 @admin_required
 @require_http_methods(['GET', 'POST'])
 def admin_categories(request):
+    from tickets.models import IssuePreset, TicketUrgency
+    IssuePreset.ensure_default_presets()
+
     form = CategoryForm(request.POST or None)
     if request.method == 'POST' and form.is_valid():
-        form.save()
+        cat = form.save()
+        messages.success(request, f"Issue Title '{cat.name}' created successfully.")
         return redirect('accounts:admin_categories')
-    categories = Category.objects.select_related('assigned_group').annotate(ticket_count=Count('tickets'))
-    return render(request, 'accounts/admin_categories.html', {'form': form, 'categories': categories})
+
+    categories = (
+        Category.objects
+        .select_related('incharge_instructor')
+        .prefetch_related('issue_presets')
+        .annotate(ticket_count=Count('tickets'))
+        .order_by('name')
+    )
+    all_instructors = User.objects.filter(
+        profile__role=UserRole.INSTRUCTOR, profile__is_active=True, profile__is_suspended=False
+    ).order_by('first_name', 'last_name', 'username')
+    return render(request, 'accounts/admin_categories.html', {
+        'form': form,
+        'categories': categories,
+        'all_instructors': all_instructors,
+        'urgency_choices': TicketUrgency.choices,
+    })
+
+
+@admin_required
+@require_http_methods(['POST'])
+def admin_category_update(request, cat_id):
+    category = get_object_or_404(Category, pk=cat_id)
+    new_name = (request.POST.get('name') or '').strip()
+    new_desc = request.POST.get('description')
+    instructor_id = request.POST.get('incharge_instructor', '').strip()
+
+    if new_name and new_name != category.name:
+        if not Category.objects.filter(name__iexact=new_name).exclude(pk=category.pk).exists():
+            category.name = new_name
+    if new_desc is not None:
+        category.description = new_desc.strip()
+
+    if instructor_id:
+        instructor = User.objects.filter(
+            pk=instructor_id,
+            profile__role=UserRole.INSTRUCTOR,
+            profile__is_active=True,
+            profile__is_suspended=False,
+        ).first()
+        category.incharge_instructor = instructor
+    else:
+        category.incharge_instructor = None
+
+    category.save()
+    incharge_label = category.incharge_instructor.username if category.incharge_instructor else 'Unassigned'
+    messages.success(request, f"Issue Title '{category.name}' updated (Incharge: {incharge_label}).")
+    return redirect('accounts:admin_categories')
+
+
+@admin_required
+@require_http_methods(['POST'])
+def admin_category_delete(request, cat_id):
+    category = get_object_or_404(Category, pk=cat_id)
+    if category.tickets.exists():
+        messages.error(request, f"Cannot delete '{category.name}' because existing tickets reference it. You can rename it or disable its preset options instead.")
+        return redirect('accounts:admin_categories')
+    name = category.name
+    category.delete()
+    messages.success(request, f"Issue Title '{name}' removed.")
+    return redirect('accounts:admin_categories')
+
+
+@admin_required
+@require_http_methods(['POST'])
+def admin_issue_preset_action(request):
+    """Admin CRUD for zero-typing clickable Issue Options (IssuePreset) under each Category."""
+    from tickets.models import IssuePreset, TicketUrgency
+    action = request.POST.get('action', 'add')
+
+    if action == 'add':
+        cat = get_object_or_404(Category, pk=request.POST.get('category_id'))
+        title = (request.POST.get('title') or '').strip()
+        desc = (request.POST.get('default_description') or '').strip()
+        urgency = request.POST.get('default_urgency', TicketUrgency.MEDIUM)
+        if urgency not in dict(TicketUrgency.choices):
+            urgency = TicketUrgency.MEDIUM
+        if not title:
+            messages.error(request, "Please enter an issue option title.")
+        else:
+            _, created = IssuePreset.objects.get_or_create(
+                category=cat,
+                title=title,
+                defaults={'default_description': desc or title, 'default_urgency': urgency, 'is_active': True},
+            )
+            if created:
+                messages.success(request, f"Added clickable issue option '{title}' under {cat.name}.")
+            else:
+                messages.warning(request, f"Option '{title}' already exists under {cat.name}.")
+    elif action == 'edit':
+        preset = get_object_or_404(IssuePreset, pk=request.POST.get('preset_id'))
+        title = (request.POST.get('title') or '').strip()
+        desc = (request.POST.get('default_description') or '').strip()
+        urgency = request.POST.get('default_urgency', preset.default_urgency)
+        if title:
+            preset.title = title
+        preset.default_description = desc
+        if urgency in dict(TicketUrgency.choices):
+            preset.default_urgency = urgency
+        preset.is_active = ('is_active' in request.POST)
+        preset.save()
+        messages.success(request, f"Updated issue option '{preset.title}'.")
+    elif action == 'toggle':
+        preset = get_object_or_404(IssuePreset, pk=request.POST.get('preset_id'))
+        preset.is_active = not preset.is_active
+        preset.save(update_fields=['is_active', 'updated_at'])
+        messages.success(request, f"Issue option '{preset.title}' is now {'enabled' if preset.is_active else 'hidden'}.")
+    elif action == 'delete':
+        preset = get_object_or_404(IssuePreset, pk=request.POST.get('preset_id'))
+        title = preset.title
+        preset.delete()
+        messages.success(request, f"Deleted issue option '{title}'.")
+
+    return redirect('accounts:admin_categories')
 
 
 @admin_required
@@ -460,7 +673,7 @@ def admin_email_settings(request):
 
         if action == 'save_settings':
             setting.site_name = request.POST.get('site_name', 'SIET Helpdesk').strip()
-            setting.from_email = request.POST.get('from_email', 'helpdesk@siet.edu.in').strip()
+            setting.from_email = request.POST.get('from_email', 'helpdesk@siet.ac.in').strip()
             setting.site_url = request.POST.get('site_url', '').strip()
             setting.smtp_backend = request.POST.get('smtp_backend', 'console')
             setting.smtp_host = request.POST.get('smtp_host', '').strip()
@@ -468,10 +681,19 @@ def admin_email_settings(request):
                 setting.smtp_port = int(request.POST.get('smtp_port', 587))
             except ValueError:
                 setting.smtp_port = 587
-            use_ssl = ('smtp_use_ssl' in request.POST)
-            use_tls = ('smtp_use_tls' in request.POST)
-            if use_ssl:
-                use_tls = False
+
+            security_protocol = request.POST.get('security_protocol', '').strip().lower()
+            if security_protocol == 'tls':
+                use_tls, use_ssl = True, False
+            elif security_protocol == 'ssl':
+                use_tls, use_ssl = False, True
+            elif security_protocol == 'none':
+                use_tls, use_ssl = False, False
+            else:
+                use_ssl = ('smtp_use_ssl' in request.POST)
+                use_tls = ('smtp_use_tls' in request.POST)
+                if use_ssl:
+                    use_tls = False
 
             setting.smtp_use_tls = use_tls
             setting.smtp_use_ssl = use_ssl
@@ -485,13 +707,26 @@ def admin_email_settings(request):
             messages.success(request, "Site Email & SMTP settings have been updated successfully.")
             return redirect('accounts:admin_email_settings')
 
+        elif action == 'test_connection':
+            conn, _, _ = get_site_email_connection()
+            try:
+                conn.open()
+                conn.close()
+                if setting.smtp_backend == 'console':
+                    messages.info(request, "Console backend active: no external SMTP socket opened. Switch to Live SMTP to verify your mail server.")
+                else:
+                    messages.success(request, f"SMTP handshake succeeded with {setting.smtp_host}:{setting.smtp_port}.")
+            except Exception as e:
+                messages.error(request, f"SMTP connection failed ({setting.smtp_host}:{setting.smtp_port}): {str(e)}")
+            return redirect('accounts:admin_email_settings')
+
         elif action == 'toggle_mode':
             new_mode = request.POST.get('mode', '').strip()
             if new_mode in ('smtp', 'console'):
                 setting.smtp_backend = new_mode
                 setting.save()
                 if new_mode == 'smtp':
-                    messages.success(request, "⚡ Switched to Production (Live SMTP) mode! System is now configured to dispatch real emails.")
+                    messages.success(request, "Switched to Production (Live SMTP) mode. The system will now dispatch real emails.")
                 else:
                     messages.info(request, "Switched to Development Console mode. Outgoing emails will be logged to server terminal logs.")
             return redirect('accounts:admin_email_settings')
@@ -511,9 +746,9 @@ def admin_email_settings(request):
                         connection=conn,
                     )
                     msg.send(fail_silently=False)
-                    messages.success(request, f"✔ Test email was successfully dispatched to '{test_recipient}'!")
+                    messages.success(request, f"Test email was successfully dispatched to '{test_recipient}'.")
                 except Exception as e:
-                    messages.error(request, f"❌ Failed to dispatch test email: {str(e)}")
+                    messages.error(request, f"Failed to dispatch test email: {str(e)}")
             return redirect('accounts:admin_email_settings')
 
         elif action == 'process_queue':
@@ -523,7 +758,7 @@ def admin_email_settings(request):
             else:
                 messages.success(
                     request,
-                    f"✔ Processed {stats['processed']} queued email(s): {stats['sent']} dispatched successfully, {stats['failed']} failed."
+                    f"Processed {stats['processed']} queued email(s): {stats['sent']} dispatched successfully, {stats['failed']} failed."
                 )
             return redirect('accounts:admin_email_settings')
 
@@ -547,7 +782,7 @@ def admin_email_settings(request):
 @admin_required
 def admin_tickets(request):
     status = request.GET.get('status', '')
-    tickets = Ticket.objects.select_related('reporter', 'assigned_technician', 'category').order_by('-created_at')
+    tickets = Ticket.objects.select_related('reporter', 'assigned_instructor', 'assigned_technician', 'category').order_by('-created_at')
     if status in dict(TicketStatus.choices):
         tickets = tickets.filter(status=status)
     paginator = Paginator(tickets, 20)  # 20 tickets per page
@@ -561,48 +796,160 @@ def admin_tickets(request):
     })
 
 
-@login_required(login_url='accounts:login')
-def technician_dashboard(request):
-    scope = request.GET.get('scope', 'my_active')
+@instructor_required
+def instructor_dashboard(request):
+    """Incharge Instructor workspace: review anonymized incoming category issues and allocate technicians."""
+    scope = request.GET.get('scope', 'awaiting')
     status_filter = request.GET.get('status', '')
 
-    base_tickets = Ticket.objects.select_related('category', 'reporter', 'assigned_technician', 'assigned_group')
+    incharge_tickets = Ticket.objects.filter(
+        Q(assigned_instructor=request.user) |
+        Q(assigned_instructor__isnull=True, category__incharge_instructor=request.user)
+    ).select_related('category', 'assigned_instructor', 'assigned_technician', 'assigned_group', 'campus_location').distinct()
 
-    # Check SLA breach for active tickets
-    for ticket in base_tickets.filter(status__in=[TicketStatus.OPEN, TicketStatus.IN_PROGRESS])[:50]:
+    for ticket in incharge_tickets.filter(status__in=[TicketStatus.OPEN, TicketStatus.IN_PROGRESS])[:50]:
         ticket.check_sla_breach()
 
-    my_all_tickets = base_tickets.filter(assigned_technician=request.user)
-    my_active_tickets = my_all_tickets.filter(status__in=[TicketStatus.OPEN, TicketStatus.IN_PROGRESS])
-    my_resolved_tickets = my_all_tickets.filter(status__in=[TicketStatus.RESOLVED, TicketStatus.CLOSED])
-    unassigned_tickets = base_tickets.filter(assigned_technician__isnull=True)
+    awaiting_tickets = incharge_tickets.filter(assigned_technician__isnull=True).exclude(status=TicketStatus.CLOSED)
+    allocated_active_tickets = incharge_tickets.filter(
+        assigned_technician__isnull=False,
+        status__in=[TicketStatus.OPEN, TicketStatus.IN_PROGRESS]
+    )
+    pending_verification_tickets = incharge_tickets.filter(status=TicketStatus.RESOLVED)
+    closed_tickets = incharge_tickets.filter(status=TicketStatus.CLOSED)
 
-    if scope == 'my_resolved':
-        tickets = my_resolved_tickets
-    elif scope == 'team':
-        tickets = base_tickets.all()
-    elif scope == 'unassigned':
-        tickets = unassigned_tickets
-    else:  # default 'my_active'
-        scope = 'my_active'
-        tickets = my_active_tickets
+    if scope == 'allocated':
+        tickets = allocated_active_tickets
+    elif scope == 'pending_verification':
+        tickets = pending_verification_tickets
+    elif scope == 'closed':
+        tickets = closed_tickets
+    elif scope == 'all':
+        tickets = incharge_tickets
+    else:
+        scope = 'awaiting'
+        tickets = awaiting_tickets
 
     if status_filter in dict(TicketStatus.choices):
         tickets = tickets.filter(status=status_filter)
 
-    paginator = Paginator(tickets.order_by('-created_at'), 15)  # 15 tickets per page
+    paginator = Paginator(tickets.order_by('-created_at'), 15)
     page_number = request.GET.get('page')
     tickets_page = paginator.get_page(page_number)
+
+    # Anonymize reporter identity for Instructor view
+    for t in tickets_page:
+        rep_name, rep_sub, _ = get_display_reporter(t, request.user)
+        t.display_reporter_name = rep_name
+        t.display_reporter_sub = rep_sub
+
+    available_technicians = User.objects.filter(
+        profile__role=UserRole.TECHNICIAN,
+        profile__is_active=True,
+        profile__is_suspended=False,
+    ).select_related('profile').order_by('first_name', 'last_name', 'username')
+
+    my_reported_count = Ticket.objects.filter(reporter=request.user).count()
+
+    return render(request, 'accounts/instructor_dashboard.html', {
+        'tickets': tickets_page,
+        'page_obj': tickets_page,
+        'scope': scope,
+        'awaiting_count': awaiting_tickets.count(),
+        'allocated_count': allocated_active_tickets.count(),
+        'pending_verification_count': pending_verification_tickets.count(),
+        'closed_count': closed_tickets.count(),
+        'all_incharge_count': incharge_tickets.count(),
+        'my_reported_count': my_reported_count,
+        'selected_status': status_filter,
+        'status_choices': TicketStatus.choices,
+        'available_technicians': available_technicians,
+        'incharge_categories': Category.objects.filter(incharge_instructor=request.user).order_by('name'),
+    })
+
+
+@instructor_required
+@require_http_methods(['POST'])
+def instructor_allocate_technician(request, ticket_id):
+    ticket = get_object_or_404(Ticket.objects.select_related('category', 'reporter'), pk=ticket_id)
+    if ticket.assigned_instructor_id != request.user.id and ticket.category.incharge_instructor_id != request.user.id:
+        messages.error(request, "You are not authorized to allocate this ticket.")
+        return redirect('accounts:instructor_dashboard')
+    if ticket.assigned_technician_id:
+        messages.warning(request, "This ticket already has an allocated technician.")
+        return redirect('accounts:instructor_dashboard')
+
+    technician_id = request.POST.get('technician')
+    technician = User.objects.filter(
+        pk=technician_id,
+        profile__role=UserRole.TECHNICIAN,
+        profile__is_active=True,
+        profile__is_suspended=False,
+    ).select_related('profile').first()
+    if not technician:
+        messages.error(request, "Select an active technician.")
+        return redirect('accounts:instructor_dashboard')
+
+    ticket.allocate_technician(technician, assigned_by=request.user)
+    messages.success(request, f"Ticket #{ticket.ticket_number} allocated to a technician. Email notification queued.")
+    return redirect('accounts:instructor_dashboard')
+
+
+@technician_required
+def technician_dashboard(request):
+    """Technician workspace: strictly shows tickets allocated by Incharge, split by Need to Solve, Awaiting Client Confirmation, and Closed."""
+    scope = request.GET.get('scope', 'need_to_resolve')
+    status_filter = request.GET.get('status', '')
+
+    my_all_tickets = Ticket.objects.filter(
+        assigned_technician=request.user
+    ).select_related('category', 'reporter', 'assigned_instructor', 'assigned_technician', 'campus_location')
+
+    for ticket in my_all_tickets.filter(status__in=[TicketStatus.OPEN, TicketStatus.IN_PROGRESS])[:50]:
+        ticket.check_sla_breach()
+
+    need_to_resolve_tickets = my_all_tickets.filter(status__in=[TicketStatus.OPEN, TicketStatus.IN_PROGRESS])
+    awaiting_confirmation_tickets = my_all_tickets.filter(status=TicketStatus.RESOLVED)
+    closed_tickets = my_all_tickets.filter(status=TicketStatus.CLOSED)
+    my_resolved_tickets = my_all_tickets.filter(status__in=[TicketStatus.RESOLVED, TicketStatus.CLOSED])
+
+    if scope in ('awaiting_confirmation', 'resolved'):
+        scope = 'awaiting_confirmation'
+        tickets = awaiting_confirmation_tickets
+    elif scope == 'closed':
+        tickets = closed_tickets
+    elif scope == 'my_resolved':
+        tickets = my_resolved_tickets
+    elif scope in ('all', 'all_allocated'):
+        scope = 'all'
+        tickets = my_all_tickets
+    else:
+        scope = 'need_to_resolve'
+        tickets = need_to_resolve_tickets
+
+    if status_filter in dict(TicketStatus.choices):
+        tickets = tickets.filter(status=status_filter)
+
+    paginator = Paginator(tickets.order_by('-created_at'), 15)
+    page_number = request.GET.get('page')
+    tickets_page = paginator.get_page(page_number)
+
+    for t in tickets_page:
+        rep_name, rep_sub, _ = get_display_reporter(t, request.user)
+        t.display_reporter_name = rep_name
+        t.display_reporter_sub = rep_sub
 
     context = {
         'tickets': tickets_page,
         'page_obj': tickets_page,
         'scope': scope,
-        'my_active_count': my_active_tickets.count(),
+        'my_active_count': need_to_resolve_tickets.count(),
+        'need_to_resolve_count': need_to_resolve_tickets.count(),
         'in_progress_count': my_all_tickets.filter(status=TicketStatus.IN_PROGRESS).count(),
+        'awaiting_confirmation_count': awaiting_confirmation_tickets.count(),
+        'closed_count': closed_tickets.count(),
         'my_resolved_count': my_resolved_tickets.count(),
-        'team_total_count': base_tickets.count(),
-        'unassigned_count': unassigned_tickets.count(),
+        'all_allocated_count': my_all_tickets.count(),
         'sla_breached_count': my_all_tickets.filter(is_sla_breached=True).count(),
         'selected_status': status_filter,
         'status_choices': TicketStatus.choices,
@@ -610,20 +957,21 @@ def technician_dashboard(request):
     return render(request, 'accounts/technician_dashboard.html', context)
 
 
-
-@login_required(login_url='accounts:login')
+@normal_user_required
 def user_dashboard(request):
     from tickets.models import ServiceCatalogItem
     tickets = Ticket.objects.filter(reporter=request.user).select_related('category', 'assigned_technician')
-    
+
     catalog_count = ServiceCatalogItem.objects.filter(is_active=True).count()
     open_count = tickets.filter(status__in=[TicketStatus.OPEN, TicketStatus.IN_PROGRESS]).count()
-    closed_count = tickets.filter(status__in=[TicketStatus.RESOLVED, TicketStatus.CLOSED]).count()
+    awaiting_confirm_count = tickets.filter(status=TicketStatus.RESOLVED).count()
+    closed_count = tickets.filter(status=TicketStatus.CLOSED).count()
 
     return render(request, 'accounts/user_dashboard.html', {
         'recent_tickets': tickets.order_by('-created_at')[:5],
         'total_count': tickets.count(),
         'open_count': open_count,
+        'awaiting_confirm_count': awaiting_confirm_count,
         'closed_count': closed_count,
         'catalog_count': catalog_count,
     })
@@ -648,8 +996,9 @@ def verify_email_view(request, token):
         target_user = User.objects.get(pk=user_id, email=email)
         profile, _ = UserProfile.objects.get_or_create(user=target_user)
         profile.is_email_verified = True
-        profile.save(update_fields=['is_email_verified', 'updated_at'])
-        messages.success(request, f"✔ Your email address '{email}' has been successfully verified!")
+        profile.requires_email_verification = False
+        profile.save(update_fields=['is_email_verified', 'requires_email_verification', 'updated_at'])
+        messages.success(request, f"Your email address '{email}' has been successfully verified. You can now sign in.")
     except User.DoesNotExist:
         messages.error(request, "User account associated with this verification link could not be found.")
 
@@ -711,6 +1060,7 @@ def profile_view(request):
     context = {
         'profile': profile,
         'user_role': profile.role,
+        'my_reported_total': Ticket.objects.filter(reporter=user).count(),
     }
 
     if profile.role == UserRole.NORMAL_USER:
@@ -721,15 +1071,24 @@ def profile_view(request):
             'resolved_tickets': user_tickets.filter(status__in=[TicketStatus.RESOLVED, TicketStatus.CLOSED]).count(),
             'recent_tickets': user_tickets.order_by('-created_at')[:4],
         })
+    elif profile.role == UserRole.INSTRUCTOR:
+        incharge_tickets = Ticket.objects.filter(
+            Q(assigned_instructor=user) | Q(assigned_instructor__isnull=True, category__incharge_instructor=user)
+        ).distinct()
+        context.update({
+            'total_incharge': incharge_tickets.count(),
+            'awaiting_allocation': incharge_tickets.filter(assigned_technician__isnull=True).exclude(status=TicketStatus.CLOSED).count(),
+            'resolved_incharge': incharge_tickets.filter(status__in=[TicketStatus.RESOLVED, TicketStatus.CLOSED]).count(),
+            'incharge_categories': Category.objects.filter(incharge_instructor=user),
+            'recent_tickets': incharge_tickets.order_by('-created_at')[:4],
+        })
     elif profile.role == UserRole.TECHNICIAN:
         tech_tickets = Ticket.objects.filter(assigned_technician=user)
-        assigned_groups = user.technician_groups.all()
         context.update({
             'total_assigned': tech_tickets.count(),
             'active_assigned': tech_tickets.filter(status__in=[TicketStatus.OPEN, TicketStatus.IN_PROGRESS]).count(),
             'resolved_assigned': tech_tickets.filter(status__in=[TicketStatus.RESOLVED, TicketStatus.CLOSED]).count(),
             'sla_breached_count': tech_tickets.filter(is_sla_breached=True).count(),
-            'assigned_groups': assigned_groups,
             'recent_tickets': tech_tickets.order_by('-created_at')[:4],
         })
     elif profile.role == UserRole.ADMIN or user.is_staff:
@@ -737,7 +1096,6 @@ def profile_view(request):
             'total_system_users': User.objects.count(),
             'total_categories': Category.objects.count(),
             'total_system_tickets': Ticket.objects.count(),
-            'total_groups': TechnicianGroup.objects.count(),
             'recent_tickets': Ticket.objects.order_by('-created_at')[:4],
         })
 
@@ -860,6 +1218,3 @@ class CustomPasswordResetConfirmView(PasswordResetConfirmView):
             "Your password has been successfully reset! You can now log in with your new password."
         )
         return redirect(self.success_url)
-
-
-

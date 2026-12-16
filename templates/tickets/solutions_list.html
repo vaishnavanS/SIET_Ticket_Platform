@@ -11,7 +11,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Solutions & Quick Fixes - SIET Helpdesk</title>
-    <link rel="stylesheet" href="{% static 'css/role_dashboard.css' %}?v=4.0">
+    <link rel="stylesheet" href="{% static 'css/role_dashboard.css' %}?v=7.1">
+    <link rel="stylesheet" href="{% static 'css/ui.css' %}?v=3.4">
     <style>
         .solutions-hero {
             background: linear-gradient(135deg, #063b0c 0%, #15803d 100%);
@@ -270,56 +271,7 @@
     </style>
 </head>
 <body>
-    <header class="topbar">
-        <div class="topbar-left">
-            <button id="hamburgerBtn" class="hamburger-btn" type="button" aria-label="Open Menu">
-                <span></span>
-                <span></span>
-                <span></span>
-            </button>
-            <strong>SIET Helpdesk</strong>
-        </div>
-        <nav>
-            <a href="{% url 'accounts:user_dashboard' %}">Home</a>
-            <a href="{% url 'tickets:solutions_list' %}" class="active">Solutions</a>
-            <a href="{% url 'tickets:user_catalog' %}">Service Catalog</a>
-            <a href="{% url 'tickets:my_tickets' %}">My Tickets & History</a>
-            <a href="{% url 'tickets:create' %}">Report an Issue</a>
-            {% include 'includes/notification_bell.html' %}
-            <div class="user-profile-menu">
-                <button type="button" class="user-avatar-btn" id="userAvatarBtn" onclick="toggleProfileDropdown(event)" aria-label="User profile">
-                    <span class="avatar-circle">{{ request.user.profile.get_initials }}</span>
-                    <span class="user-dropdown-arrow">▾</span>
-                </button>
-                <div class="profile-dropdown-card" id="profileDropdownCard">
-                    <a href="{% url 'accounts:profile' %}" class="dropdown-item">Profile</a>
-                    <div class="dropdown-divider"></div>
-                    <a href="{% url 'accounts:logout' %}" class="dropdown-item">Log out</a>
-                </div>
-            </div>
-        </nav>
-    </header>
-
-    <!-- Mobile Sidebar Drawer -->
-    <div id="sidebarBackdrop" class="sidebar-backdrop"></div>
-    <aside id="mobileSidebar" class="mobile-sidebar">
-        <div class="sidebar-header">
-            <button id="sidebarCloseBtn" class="sidebar-close-btn" type="button" aria-label="Close Menu">✕</button>
-            <div class="sidebar-brand">
-                <strong>SIET Helpdesk</strong>
-            </div>
-        </div>
-        <nav class="sidebar-nav">
-            <a href="{% url 'accounts:user_dashboard' %}" class="sidebar-link">Home</a>
-            <a href="{% url 'tickets:solutions_list' %}" class="sidebar-link active">Solutions</a>
-            <a href="{% url 'tickets:user_catalog' %}" class="sidebar-link">Service Catalog</a>
-            <a href="{% url 'tickets:my_tickets' %}" class="sidebar-link">My Tickets & History</a>
-            <a href="{% url 'tickets:create' %}" class="sidebar-link">Report an Issue</a>
-            {% include 'includes/sidebar_notifications.html' %}
-            <a href="{% url 'accounts:profile' %}" class="sidebar-link">My Profile</a>
-            <a href="{% url 'accounts:logout' %}" class="sidebar-link logout">Logout</a>
-        </nav>
-    </aside>
+    {% include 'includes/app_nav.html' %}
 
     <main class="page-shell">
         {% if messages %}
@@ -440,7 +392,7 @@
                     <div class="solution-footer">
                         <div>
                             <button type="button" class="feedback-btn" id="feedback-btn-{{ item.id }}" onclick="recordHelpful('{{ item.id }}')">
-                                ✓ This Solved My Issue!
+                                {% icon 'check' 14 %} This Solved My Issue
                             </button>
                             <span id="feedback-msg-{{ item.id }}" style="display: none; color: #15803d; font-size: 13px; font-weight: 600; margin-left: 10px;">
                                 Glad this helped! Ticket avoided.
@@ -505,17 +457,17 @@
             .then(data => {
                 if (data.status === 'ok') {
                     btn.classList.add('solved');
-                    btn.textContent = '✓ Solved!';
+                    btn.textContent = 'Solved';
                     if (msg) msg.style.display = 'inline';
                 }
             })
             .catch(err => {
                 btn.classList.add('solved');
-                btn.textContent = '✓ Solved!';
+                btn.textContent = 'Solved';
                 if (msg) msg.style.display = 'inline';
             });
         }
     </script>
-    <script src="{% static 'js/mobile_nav.js' %}?v=2.8"></script>
+    <script src="{% static 'js/mobile_nav.js' %}?v=4.1"></script>
 </body>
 </html>

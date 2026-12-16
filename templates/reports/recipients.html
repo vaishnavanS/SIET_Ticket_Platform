@@ -1,0 +1,224 @@
+{% extends 'base_app.html' %}
+{% block title %}Daily Executive Reports{% endblock %}
+
+{% block extra_head %}
+<style>
+    .reports-split { display: grid; grid-template-columns: repeat(auto-fit, minmax(310px, 1fr)); gap: 18px; margin-bottom: 24px; }
+    .preview-card { background: #fff; border: 1px solid var(--siet-border); border-radius: 12px; padding: 18px 20px; }
+    .preview-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; margin-bottom: 14px; border-bottom: 1px solid #eef4ec; padding-bottom: 12px; }
+    .preview-head h2 { margin: 0 0 3px; font-size: 16.5px; color: var(--siet-green-900); }
+    .preview-head small { color: var(--siet-muted); font-size: 12.5px; }
+    .mini-stats { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-bottom: 14px; }
+    .mini-stat { background: var(--siet-green-50); border: 1px solid var(--siet-border); border-radius: 8px; padding: 10px 12px; }
+    .mini-stat span { display: block; font-size: 11px; font-weight: 700; text-transform: uppercase; color: var(--siet-muted); }
+    .mini-stat strong { font-size: 22px; color: var(--siet-text); }
+    .mini-stat.danger-box { background: #fdf3f2; border-color: #f5c6c2; grid-column: 1 / -1; display: flex; justify-content: space-between; align-items: center; }
+    .mini-stat.danger-box strong { color: var(--siet-danger); }
+    .cron-box { background: #0f2613; color: #d9f2db; padding: 14px 16px; border-radius: 8px; font-family: Consolas, monospace; font-size: 12.5px; overflow-x: auto; line-height: 1.6; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="page-heading">
+    <div>
+        <p class="eyebrow">EXECUTIVE ANALYTICS DISPATCH</p>
+        <h1>Morning &amp; Evening Daily Reports</h1>
+        <p>Configure Chairman and leadership email recipients for previous-day (Morning) and current-day (Evening) ticket analytics.</p>
+    </div>
+</div>
+
+<!-- Live Morning & Evening Previews + One-Click Dispatch -->
+<div class="reports-split">
+    <section class="preview-card">
+        <div class="preview-head">
+            <div>
+                <h2>Morning Report (Previous Day)</h2>
+                <small>Date covered: {{ morning_preview.report_date|date:"l, M d, Y" }}</small>
+            </div>
+            <form method="post">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="dispatch_morning">
+                <button type="submit" class="primary-button" style="padding:8px 13px; font-size:12.5px;">
+                    {% icon 'send' 14 %}<span>Send Morning Now</span>
+                </button>
+            </form>
+        </div>
+        <div class="mini-stats">
+            <div class="mini-stat"><span>Tickets Raised</span><strong>{{ morning_preview.total_raised }}</strong></div>
+            <div class="mini-stat"><span>Tickets Resolved</span><strong>{{ morning_preview.tickets_resolved }}</strong></div>
+            <div class="mini-stat"><span>Need To Be Solved</span><strong>{{ morning_preview.tickets_need_to_be_solved }}</strong></div>
+            <div class="mini-stat"><span>Awaiting User Confirm</span><strong>{{ morning_preview.awaiting_user_confirmation }}</strong></div>
+            <div class="mini-stat danger-box">
+                <span>Unsolved &gt; 48 Hours</span>
+                <strong>{{ morning_preview.overdue_48h_count }}</strong>
+            </div>
+        </div>
+    </section>
+
+    <section class="preview-card">
+        <div class="preview-head">
+            <div>
+                <h2>Evening Report (Current Day)</h2>
+                <small>Date covered: {{ evening_preview.report_date|date:"l, M d, Y" }}</small>
+            </div>
+            <form method="post">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="dispatch_evening">
+                <button type="submit" class="primary-button" style="padding:8px 13px; font-size:12.5px;">
+                    {% icon 'send' 14 %}<span>Send Evening Now</span>
+                </button>
+            </form>
+        </div>
+        <div class="mini-stats">
+            <div class="mini-stat"><span>Tickets Raised</span><strong>{{ evening_preview.total_raised }}</strong></div>
+            <div class="mini-stat"><span>Tickets Resolved</span><strong>{{ evening_preview.tickets_resolved }}</strong></div>
+            <div class="mini-stat"><span>Need To Be Solved</span><strong>{{ evening_preview.tickets_need_to_be_solved }}</strong></div>
+            <div class="mini-stat"><span>Awaiting User Confirm</span><strong>{{ evening_preview.awaiting_user_confirmation }}</strong></div>
+            <div class="mini-stat danger-box">
+                <span>Unsolved &gt; 48 Hours</span>
+                <strong>{{ evening_preview.overdue_48h_count }}</strong>
+            </div>
+        </div>
+    </section>
+</div>
+
+<!-- Recipients Management -->
+<section class="management-grid" style="margin-bottom:24px;">
+    <div class="panel form-panel">
+        <div class="panel-heading"><h2>Add Report Recipient</h2></div>
+        <form method="post">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="add">
+            <div class="field">
+                <label for="id_rec_name">Full Name *</label>
+                <input type="text" id="id_rec_name" name="name" placeholder="e.g., Dr. S. Thangavelu" required>
+            </div>
+            <div class="field">
+                <label for="id_rec_designation">Designation</label>
+                <input type="text" id="id_rec_designation" name="designation" value="Chairman" placeholder="e.g., Chairman, Principal, Director">
+            </div>
+            <div class="field">
+                <label for="id_rec_email">Email Address *</label>
+                <input type="email" id="id_rec_email" name="email" placeholder="chairman@siet.ac.in" required>
+            </div>
+            <div class="field" style="display:flex; flex-direction:column; gap:8px; margin-top:10px;">
+                <label style="display:flex; align-items:center; gap:8px; font-weight:600; cursor:pointer;">
+                    <input type="checkbox" name="receive_morning" checked style="width:16px; height:16px;">
+                    <span>Receive Morning Dispatch (Previous Day Report)</span>
+                </label>
+                <label style="display:flex; align-items:center; gap:8px; font-weight:600; cursor:pointer;">
+                    <input type="checkbox" name="receive_evening" checked style="width:16px; height:16px;">
+                    <span>Receive Evening Dispatch (Current Day Report)</span>
+                </label>
+            </div>
+            <button type="submit" class="primary-button" style="width:100%; justify-content:center; margin-top:12px;">
+                {% icon 'plus' 15 %}<span>Add Recipient</span>
+            </button>
+        </form>
+    </div>
+
+    <div class="panel">
+        <div class="panel-heading">
+            <h2>Configured Recipients ({{ recipients|length }})</h2>
+        </div>
+        <div class="table-responsive">
+            <table class="cards-mobile">
+                <thead>
+                    <tr>
+                        <th>Recipient</th>
+                        <th>Schedules</th>
+                        <th>Status</th>
+                        <th>Actions</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for rec in recipients %}
+                    <tr>
+                        <td data-label="Recipient">
+                            <strong>{{ rec.name }}</strong>
+                            <small style="display:block; color:var(--siet-muted);">{{ rec.designation }} &middot; {{ rec.email }}</small>
+                        </td>
+                        <td data-label="Schedules">
+                            {% if rec.receive_morning %}<span class="pill pill-closed">Morning</span>{% endif %}
+                            {% if rec.receive_evening %}<span class="pill pill-in_progress">Evening</span>{% endif %}
+                        </td>
+                        <td data-label="Status">
+                            {% if rec.is_active %}<span class="status active">Active</span>{% else %}<span class="status suspended">Paused</span>{% endif %}
+                        </td>
+                        <td data-label="Actions">
+                            <div class="row-actions">
+                                <form method="post">
+                                    {% csrf_token %}
+                                    <input type="hidden" name="action" value="toggle">
+                                    <input type="hidden" name="recipient_id" value="{{ rec.pk }}">
+                                    <button type="submit" class="text-button">{% if rec.is_active %}Pause{% else %}Resume{% endif %}</button>
+                                </form>
+                                <form method="post" onsubmit="return confirm('Remove this report recipient?');">
+                                    {% csrf_token %}
+                                    <input type="hidden" name="action" value="delete">
+                                    <input type="hidden" name="recipient_id" value="{{ rec.pk }}">
+                                    <button type="submit" class="text-button delete-button">Remove</button>
+                                </form>
+                            </div>
+                        </td>
+                    </tr>
+                    {% empty %}
+                    <tr>
+                        <td colspan="4" style="text-align:center; padding:26px; color:var(--siet-muted);">
+                            No report recipients configured yet. Add the Chairman or management email on the left.
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</section>
+
+<!-- Scheduler Commands & Dispatch History -->
+<section class="panel" style="margin-bottom:24px; padding:18px 20px;">
+    <h2 style="margin:0 0 8px; font-size:16px; color:var(--siet-green-900);">Automated Schedule Commands (Cron / Windows Task Scheduler)</h2>
+    <p style="margin:0 0 12px; font-size:13px; color:var(--siet-muted);">Run these two scheduled tasks on the live server so the Chairman receives morning and evening summaries automatically:</p>
+    <div class="cron-box">
+# Morning dispatch (e.g. 08:30 AM daily) - Previous day report<br>
+python manage.py send_daily_report --period morning --send-now<br><br>
+# Evening dispatch (e.g. 05:30 PM daily) - Current day report<br>
+python manage.py send_daily_report --period evening --send-now
+    </div>
+</section>
+
+<section class="panel">
+    <div class="panel-heading"><h2>Recent Dispatch History</h2></div>
+    <div class="table-responsive">
+        <table class="cards-mobile">
+            <thead>
+                <tr>
+                    <th>Dispatched At</th>
+                    <th>Period</th>
+                    <th>Report Date</th>
+                    <th>Recipients</th>
+                    <th>Summary Snapshot</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for log in logs %}
+                <tr>
+                    <td data-label="Dispatched">{{ log.dispatched_at|date:"M d, Y h:i A" }}</td>
+                    <td data-label="Period"><strong>{{ log.get_period_display }}</strong></td>
+                    <td data-label="Date">{{ log.report_date|date:"M d, Y" }}</td>
+                    <td data-label="Recipients">{{ log.recipients_count }}</td>
+                    <td data-label="Summary">
+                        Raised: <strong>{{ log.summary_data.total_raised|default:0 }}</strong> &middot;
+                        Resolved: <strong>{{ log.summary_data.tickets_resolved|default:0 }}</strong> &middot;
+                        Need to solve: <strong>{{ log.summary_data.tickets_need_to_be_solved|default:0 }}</strong> &middot;
+                        &gt;48h: <strong style="color:var(--siet-danger);">{{ log.summary_data.overdue_48h_count|default:0 }}</strong>
+                    </td>
+                </tr>
+                {% empty %}
+                <tr><td colspan="5" style="text-align:center; padding:24px; color:var(--siet-muted);">No daily reports dispatched yet.</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</section>
+{% endblock %}

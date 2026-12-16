@@ -1,0 +1,79 @@
+<header class="topbar">
+    <div class="topbar-left">
+        <button id="hamburgerBtn" class="hamburger-btn" type="button" aria-label="Open menu"><span></span><span></span><span></span></button>
+        <strong>SIET Helpdesk</strong>
+    </div>
+    <nav class="admin-nav" aria-label="Primary">
+        {% for item in nav_items %}
+            {% if item.children %}
+            <div class="dropdown">
+                <button class="dropdown-btn {% if item.active %}active{% endif %}" type="button">{{ item.label }} {% icon 'chevron-down' 13 %}</button>
+                <div class="dropdown-menu">
+                    {% for child in item.children %}
+                    <a href="{{ child.url }}" class="{% if child.active %}active{% endif %}">{{ child.label }}</a>
+                    {% endfor %}
+                </div>
+            </div>
+            {% else %}
+            <a href="{{ item.url }}" class="{% if item.active %}active{% endif %}">{{ item.label }}</a>
+            {% endif %}
+        {% endfor %}
+        {% include 'includes/notification_bell.html' %}
+        <div class="user-profile-menu">
+            <button type="button" class="user-avatar-btn" id="userAvatarBtn" onclick="toggleProfileDropdown(event)" aria-label="Account menu">
+                <span class="avatar-circle">{{ request.user.profile.get_initials }}</span>
+                <span class="user-dropdown-arrow">{% icon 'chevron-down' 13 %}</span>
+            </button>
+            <div class="profile-dropdown-card" id="profileDropdownCard">
+                <div class="profile-role-head">
+                    <span class="profile-head-avatar">{{ request.user.profile.get_initials }}</span>
+                    <div class="profile-role-meta">
+                        <strong>{{ request.user.get_full_name|default:request.user.username }}</strong>
+                        <span class="role-chip role-{{ nav_role }}">{{ nav_role_label }}</span>
+                    </div>
+                </div>
+                <a href="{% url 'accounts:profile' %}" class="dropdown-item">Profile</a>
+                <div class="dropdown-divider"></div>
+                <a href="{% url 'accounts:logout' %}" class="dropdown-item">Log out</a>
+            </div>
+        </div>
+    </nav>
+</header>
+
+<div id="sidebarBackdrop" class="sidebar-backdrop"></div>
+<aside id="mobileSidebar" class="mobile-sidebar" aria-label="Menu">
+    <div class="sidebar-header">
+        <button id="sidebarCloseBtn" class="sidebar-close-btn" type="button" aria-label="Close menu">{% icon 'x' 18 %}</button>
+        <div class="sidebar-brand"><strong>SIET Helpdesk</strong></div>
+    </div>
+    <div class="sidebar-user-wrap" id="sidebarUserWrap">
+        <button type="button" class="sidebar-user sidebar-user-toggle" id="sidebarUserBtn" onclick="toggleSidebarProfile(event)" aria-expanded="false">
+            <span class="avatar-circle">{{ request.user.profile.get_initials }}</span>
+            <div class="sidebar-user-info">
+                <strong>{{ request.user.get_full_name|default:request.user.username }}</strong>
+                <span class="role-chip role-{{ nav_role }}">{{ nav_role_label }}</span>
+            </div>
+            <span class="sidebar-user-arrow">{% icon 'chevron-down' 16 %}</span>
+        </button>
+        <div class="sidebar-user-menu" id="sidebarUserMenu" style="display: none;">
+            <a href="{% url 'accounts:profile' %}" class="sidebar-user-item">{% icon 'user' 15 %}<span>My Profile</span></a>
+            <a href="{% url 'accounts:logout' %}" class="sidebar-user-item logout">{% icon 'log-out' 15 %}<span>Log out</span></a>
+        </div>
+    </div>
+    <nav class="sidebar-nav">
+        {% for item in nav_items %}
+            {% if item.children %}
+                <div class="sidebar-section-label">{{ item.label }}</div>
+                {% for child in item.children %}
+                <a href="{{ child.url }}" class="sidebar-link sidebar-sub {% if child.active %}active{% endif %}">{% icon child.icon 16 %}<span>{{ child.label }}</span></a>
+                {% endfor %}
+            {% else %}
+                <a href="{{ item.url }}" class="sidebar-link {% if item.active %}active{% endif %}">{% icon item.icon 16 %}<span>{{ item.label }}</span></a>
+            {% endif %}
+        {% endfor %}
+        {% include 'includes/sidebar_notifications.html' %}
+    </nav>
+    <div class="sidebar-footer">
+        <a href="{% url 'accounts:logout' %}" class="sidebar-footer-btn logout">{% icon 'log-out' 16 %}<span>Log out</span></a>
+    </div>
+</aside>

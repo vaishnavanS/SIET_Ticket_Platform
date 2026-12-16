@@ -3,30 +3,38 @@ from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib.auth.decorators import login_required
 from django.views.decorators.http import require_http_methods
 from django.contrib import messages
+from django.contrib.auth.models import User
+from django.db.models import Count
 from django.http import JsonResponse
 from django.utils import timezone
 from django.core.exceptions import ValidationError
 from django.core.paginator import Paginator
 from .forms import TicketCreateForm, AdminTicketForm, IssueFormFieldForm, ServiceCatalogItemForm, SolutionArticleForm, CampusLocationForm
-from .models import Ticket, IssueFormField, TicketStatus, TicketComment, TicketHistory, ServiceCatalogItem, Category, SolutionArticle, CampusLocation
-from accounts.models import UserRole, TechnicianGroup
+from .models import Ticket, IssueFormField, TicketStatus, TicketUrgency, TicketComment, TicketHistory, ServiceCatalogItem, Category, SolutionArticle, CampusLocation, CampusSubLocation, IssuePreset
+from accounts.models import UserRole
+from .privacy import get_display_reporter, get_display_technician, get_display_instructor, get_display_actor, get_display_history_entry
 
 @login_required(login_url='accounts:login')
 @require_http_methods(['GET', 'POST'])
 def ticket_create(request):
+	CampusSubLocation.ensure_default_locations_and_rooms()
+	IssuePreset.ensure_default_presets()
+
 	issue_fields = IssueFormField.objects.filter(is_active=True).select_related('category').order_by('order', 'id')
 	if not issue_fields.exists():
 		from django.core.management import call_command
 		call_command('seed_glpi_workflow')
 		issue_fields = IssueFormField.objects.filter(is_active=True).select_related('category').order_by('order', 'id')
-	
+
 	# Initial category pre-selection if passed via query string ?category=<id>
 	initial_data = {}
 	preselect_cat = request.GET.get('category')
+	preselected_category_id = ''
 	if preselect_cat:
 		try:
 			cat_obj = Category.objects.get(pk=preselect_cat)
 			initial_data['category'] = cat_obj
+			preselected_category_id = str(cat_obj.pk)
 			for ifield in issue_fields:
 				if ifield.field_key == 'facing_issue_in' or 'facing' in ifield.field_key.lower():
 					for opt in ifield.options:
@@ -40,7 +48,27 @@ def ticket_create(request):
 	if request.method == 'POST' and form.is_valid():
 		ticket = form.save(commit=False)
 		ticket.reporter = request.user
-		
+
+		# Resolve optional clickable IssuePreset (zero-typing choice)
+		preset = None
+		preset_id = (request.POST.get('issue_preset') or '').strip()
+		if preset_id.isdigit():
+			preset = IssuePreset.objects.select_related('category').filter(pk=int(preset_id), is_active=True).first()
+
+		# Resolve optional clickable CampusSubLocation (e.g. Tech Park -> 1A..3C / Lab)
+		sub_loc = None
+		sub_loc_id = (request.POST.get('sub_location') or '').strip()
+		if sub_loc_id.isdigit():
+			sub_loc = CampusSubLocation.objects.select_related('campus_location').filter(pk=int(sub_loc_id), is_active=True).first()
+			if sub_loc:
+				ticket.campus_location = sub_loc.campus_location
+				extra_room_note = (ticket.location_details or '').strip()
+				if extra_room_note and extra_room_note.lower() != sub_loc.name.lower():
+					ticket.location_details = f"{sub_loc.name} - {extra_room_note}"
+				else:
+					ticket.location_details = sub_loc.name
+				ticket.location = f"{sub_loc.campus_location.name} - {ticket.location_details}"
+
 		# Collect custom answers
 		custom_answers = {}
 		selected_cat_name = None
@@ -58,6 +86,9 @@ def ticket_create(request):
 		if other_details:
 			custom_answers['Other Issue Details'] = other_details
 
+		if preset and not ticket.category_id:
+			ticket.category = preset.category
+
 		# If category not yet set, dynamically assign from user's chosen dynamic question option
 		if not ticket.category_id:
 			if selected_cat_name:
@@ -74,17 +105,42 @@ def ticket_create(request):
 		if ticket.category_id and 'Facing Issue In' not in custom_answers:
 			custom_answers['Facing Issue In'] = ticket.category.name
 
+		if preset:
+			custom_answers['Selected Issue'] = preset.title
 
-		# Populate ticket.description from problem_description or custom answers or form.description
+		# Populate title cleanly from clicked preset or category if user didn't type one
+		if not (ticket.title or '').strip():
+			if preset:
+				ticket.title = preset.title
+			elif other_details:
+				ticket.title = f"{ticket.category.name}: {other_details[:100]}"
+			else:
+				ticket.title = f"{ticket.category.name} Request"
+
+		# Populate description cleanly from optional note, preset default, or title
 		prob_desc = (
-			form.cleaned_data.get('problem_description') or 
-			form.cleaned_data.get('description') or 
-			custom_answers.get('Problem Description')
+			form.cleaned_data.get('problem_description') or
+			form.cleaned_data.get('description') or
+			custom_answers.get('Problem Description') or
+			other_details
 		)
-		if prob_desc:
+		if preset and preset.default_description:
+			if prob_desc and prob_desc.strip() != preset.default_description.strip():
+				ticket.description = f"{preset.default_description}\n\nAdditional Note: {str(prob_desc).strip()}"
+			else:
+				ticket.description = preset.default_description
+		elif prob_desc:
 			ticket.description = str(prob_desc).strip()
-		elif not ticket.description:
+		elif not (ticket.description or '').strip():
 			ticket.description = ticket.title
+
+		if not (ticket.location or '').strip():
+			if ticket.campus_location:
+				ticket.location = f"{ticket.campus_location.name} - {ticket.location_details}" if ticket.location_details else ticket.campus_location.name
+			elif ticket.location_details:
+				ticket.location = ticket.location_details
+			else:
+				ticket.location = 'Campus General'
 
 		if not ticket.attachment and request.FILES:
 			for _, fval in request.FILES.items():
@@ -92,17 +148,66 @@ def ticket_create(request):
 				break
 
 		ticket.custom_answers = custom_answers
+		# Priority is always calculated automatically in the backend based on active
+		# category impact & distinct affected users (never client-chosen).
+		ticket.urgency = TicketUrgency.LOW
 		ticket.save()
 
+		from .services import recalculate_category_priority
+		computed_urgency, priority_meta = recalculate_category_priority(
+			ticket.category, trigger_ticket=ticket, actor=request.user
+		)
+		ticket.refresh_from_db()
 
-		# Intelligent assignment: Auto-assign technician based on category
-		ticket.assign_to_technician()
+		# Route new tickets to the category incharge; technician allocation is manual.
+		ticket.assign_to_instructor()
 
-		messages.success(request, f"Ticket #{ticket.ticket_number} submitted successfully.")
+		messages.success(
+			request,
+			f"Ticket #{ticket.ticket_number} submitted privately to the Issue Incharge "
+			f"(Auto Priority: {ticket.get_urgency_display()})."
+		)
 		return redirect('tickets:my_tickets')
 
+	# Build GLPI zero-typing chooser payloads
+	categories_qs = Category.objects.prefetch_related('issue_presets').order_by('name')
+	categories_payload = []
+	for cat in categories_qs:
+		presets = [
+			{
+				'id': p.id,
+				'title': p.title,
+				'description': p.default_description,
+				'urgency': p.default_urgency,
+			}
+			for p in cat.issue_presets.all() if p.is_active
+		]
+		categories_payload.append({
+			'id': cat.id,
+			'name': cat.name,
+			'description': cat.description or 'Select to view available issue options',
+			'presets': presets,
+		})
 
-	# Build JSON schema of fields & conditions for the frontend dynamic reactive engine
+	locations_qs = CampusLocation.objects.filter(is_active=True).prefetch_related('sub_locations').order_by('name')
+	locations_payload = []
+	for loc in locations_qs:
+		subs = [
+			{
+				'id': s.id,
+				'name': s.name,
+				'sub_type': s.sub_type,
+				'sub_type_label': s.get_sub_type_display(),
+			}
+			for s in loc.sub_locations.all() if s.is_active
+		]
+		locations_payload.append({
+			'id': loc.id,
+			'name': loc.name,
+			'code': loc.code,
+			'description': loc.description,
+			'sub_locations': subs,
+		})
 
 	fields_schema = []
 	for f in issue_fields:
@@ -129,7 +234,12 @@ def ticket_create(request):
 
 	return render(request, 'tickets/ticket_create.html', {
 		'form': form,
-		'campus_locations': CampusLocation.objects.filter(is_active=True).order_by('name'),
+		'campus_locations': locations_qs,
+		'categories': categories_qs,
+		'preselected_category_id': preselected_category_id,
+		'categories_payload_json': json.dumps(categories_payload),
+		'locations_payload_json': json.dumps(locations_payload),
+		'urgency_choices': TicketUrgency.choices,
 		'issue_fields': issue_fields,
 		'max_attachment_size_mb': max_attachment_size_mb,
 		'fields_schema_json': json.dumps(fields_schema),
@@ -227,21 +337,6 @@ def issue_form_builder(request):
 				messages.success(request, f"Campus location '{name}' removed.")
 		return redirect('tickets:form_builder')
 
-	# Action: Update Technician Group Routing for a Category
-	if request.method == 'POST' and action == 'update_routing':
-		category_id = request.POST.get('category_id')
-		group_id = request.POST.get('group_id')
-		if category_id:
-			cat = get_object_or_404(Category, pk=category_id)
-			if group_id:
-				grp = get_object_or_404(TechnicianGroup, pk=group_id)
-				cat.assigned_group = grp
-			else:
-				cat.assigned_group = None
-			cat.save()
-			messages.success(request, f"Routing updated: '{cat.name}' assigned to {cat.assigned_group.name if cat.assigned_group else 'General Queue'}.")
-		return redirect('tickets:form_builder')
-
 	# Action: Add / Configure Question Field
 	form = IssueFormFieldForm(request.POST or None)
 	if request.method == 'POST' and (not action or action == 'save_field'):
@@ -261,8 +356,7 @@ def issue_form_builder(request):
 		call_command('seed_glpi_workflow')
 		fields = IssueFormField.objects.select_related('category').all().order_by('order', 'id')
 	
-	categories = Category.objects.select_related('assigned_group').all()
-	technician_groups = TechnicianGroup.objects.all()
+	categories = Category.objects.select_related('incharge_instructor').annotate(ticket_count=Count('tickets')).order_by('name')
 	catalog_items = ServiceCatalogItem.objects.select_related('category').all().order_by('order', 'id')
 
 	fields_schema = []
@@ -300,7 +394,7 @@ def issue_form_builder(request):
 				max_attachment_size_mb = f.max_file_size_mb
 				break
 
-	campus_locations = CampusLocation.objects.prefetch_related('technician_groups').all().order_by('name')
+	campus_locations = CampusLocation.objects.all().order_by('name')
 	dynamic_fields = [f for f in fields if f.field_key not in ('problem_description', 'description', 'attachment')]
 
 	return render(request, 'tickets/form_builder.html', {
@@ -309,7 +403,6 @@ def issue_form_builder(request):
 		'dynamic_fields': dynamic_fields,
 		'fields_schema_json': json.dumps(fields_schema),
 		'categories': categories,
-		'technician_groups': technician_groups,
 		'catalog_items': catalog_items,
 		'campus_locations': campus_locations,
 		'max_attachment_size_mb': max_attachment_size_mb,
@@ -426,9 +519,9 @@ def issue_form_field_delete(request, pk):
 @login_required(login_url='accounts:login')
 def my_tickets(request):
 	status_filter = request.GET.get('status', '')
-	all_tickets = Ticket.objects.filter(reporter=request.user).select_related('category', 'assigned_technician', 'assigned_group').order_by('-created_at')
+	all_tickets = Ticket.objects.filter(reporter=request.user).select_related('category', 'assigned_instructor', 'assigned_technician').order_by('-created_at')
 	
-	for t in all_tickets:
+	for t in all_tickets[:50]:
 		if not t.is_sla_breached and t.status not in [TicketStatus.RESOLVED, TicketStatus.CLOSED]:
 			t.check_sla_breach()
 	
@@ -440,13 +533,19 @@ def my_tickets(request):
 	page_number = request.GET.get('page')
 	tickets_page = paginator.get_page(page_number)
 
+	for t in tickets_page:
+		t.display_technician_name = get_display_technician(t, request.user)[0]
+		t.display_instructor_name = get_display_instructor(t, request.user)[0]
+
 	context = {
 		'tickets': tickets_page,
 		'page_obj': tickets_page,
 		'total_count': all_tickets.count(),
 		'open_count': all_tickets.filter(status=TicketStatus.OPEN).count(),
 		'in_progress_count': all_tickets.filter(status=TicketStatus.IN_PROGRESS).count(),
+		'awaiting_confirm_count': all_tickets.filter(status=TicketStatus.RESOLVED).count(),
 		'resolved_count': all_tickets.filter(status__in=[TicketStatus.RESOLVED, TicketStatus.CLOSED]).count(),
+		'closed_count': all_tickets.filter(status=TicketStatus.CLOSED).count(),
 		'selected_status': status_filter,
 		'status_choices': TicketStatus.choices,
 	}
@@ -481,7 +580,7 @@ def ticket_edit(request, pk):
 			'campus_location': str(ticket.campus_location.name if ticket.campus_location else ''),
 			'location_details': ticket.location_details or '',
 			'location': ticket.location,
-			'assigned_group': str(ticket.assigned_group.name if ticket.assigned_group else ''),
+			'assigned_instructor': str(ticket.assigned_instructor.username if ticket.assigned_instructor else ''),
 			'assigned_technician': str(ticket.assigned_technician.username if ticket.assigned_technician else ''),
 			'status': ticket.get_status_display(),
 		}
@@ -499,7 +598,7 @@ def ticket_edit(request, pk):
 				'campus_location': 'Campus Block',
 				'location_details': 'Location Details',
 				'location': 'Location',
-				'assigned_group': 'Technician Group',
+				'assigned_instructor': 'Incharge (Instructor)',
 				'assigned_technician': 'Technician',
 				'status': 'Status',
 			}
@@ -512,7 +611,7 @@ def ticket_edit(request, pk):
 				'campus_location': str(updated_ticket.campus_location.name if updated_ticket.campus_location else ''),
 				'location_details': updated_ticket.location_details or '',
 				'location': updated_ticket.location,
-				'assigned_group': str(updated_ticket.assigned_group.name if updated_ticket.assigned_group else ''),
+				'assigned_instructor': str(updated_ticket.assigned_instructor.username if updated_ticket.assigned_instructor else ''),
 				'assigned_technician': str(updated_ticket.assigned_technician.username if updated_ticket.assigned_technician else ''),
 				'status': updated_ticket.get_status_display(),
 			}
@@ -541,17 +640,70 @@ def ticket_edit(request, pk):
 
 
 @login_required(login_url='accounts:login')
+@require_http_methods(['POST'])
+def ticket_allocate_technician(request, pk):
+	"""Allow the Category Incharge (Instructor) or Admin to allocate a technician to a ticket."""
+	ticket = get_object_or_404(Ticket.objects.select_related('category', 'reporter', 'assigned_instructor'), pk=pk)
+	profile = getattr(request.user, 'profile', None)
+	is_admin = request.user.is_staff or (profile and profile.role == UserRole.ADMIN)
+	is_instructor = (
+		profile and profile.role == UserRole.INSTRUCTOR and (
+			ticket.assigned_instructor_id == request.user.id or
+			(ticket.category and ticket.category.incharge_instructor_id == request.user.id)
+		)
+	)
+
+	if not (is_instructor or is_admin):
+		messages.error(request, "Only the assigned Issue Incharge or an Administrator can allocate a technician.")
+		return redirect('accounts:dashboard')
+
+	if ticket.status == TicketStatus.CLOSED and not is_admin:
+		messages.warning(request, "Closed tickets cannot be reallocated.")
+		return redirect('tickets:detail', pk=ticket.pk)
+
+	tech_id = request.POST.get('technician') or request.POST.get('technician_id')
+	technician = User.objects.filter(
+		pk=tech_id,
+		profile__role=UserRole.TECHNICIAN,
+		profile__is_active=True,
+		profile__is_suspended=False,
+	).select_related('profile').first()
+
+	if not technician:
+		messages.error(request, "Please select an active technician to allocate.")
+		return redirect('tickets:detail', pk=ticket.pk)
+
+	if not ticket.assigned_instructor_id and is_instructor:
+		ticket.assigned_instructor = request.user
+		ticket.save(update_fields=['assigned_instructor', 'updated_at'])
+
+	ticket.allocate_technician(technician, assigned_by=request.user)
+	tech_label = technician.get_full_name() or technician.username
+	messages.success(request, f"Ticket #{ticket.ticket_number} has been allocated to {tech_label}. Notification queued.")
+	next_url = request.POST.get('next')
+	if next_url and next_url.startswith('/'):
+		return redirect(next_url)
+	return redirect('tickets:detail', pk=ticket.pk)
+
+
+@login_required(login_url='accounts:login')
 def ticket_detail(request, pk):
 	ticket = get_object_or_404(
-		Ticket.objects.select_related('reporter', 'assigned_technician', 'category', 'assigned_group', 'campus_location'),
+		Ticket.objects.select_related('reporter', 'assigned_instructor', 'assigned_technician', 'category', 'category__incharge_instructor', 'campus_location'),
 		pk=pk
 	)
-	
-	is_reporter = (ticket.reporter == request.user)
-	is_technician = (ticket.assigned_technician == request.user)
-	is_admin = (request.user.is_staff or (hasattr(request.user, 'profile') and request.user.profile.role == UserRole.ADMIN))
+	profile = getattr(request.user, 'profile', None)
+	is_reporter = (ticket.reporter_id == request.user.id)
+	is_technician = (ticket.assigned_technician_id == request.user.id and profile and profile.role == UserRole.TECHNICIAN)
+	is_admin = (request.user.is_staff or (profile and profile.role == UserRole.ADMIN))
+	is_instructor = (
+		profile and profile.role == UserRole.INSTRUCTOR and (
+			ticket.assigned_instructor_id == request.user.id or
+			(ticket.category and ticket.category.incharge_instructor_id == request.user.id)
+		)
+	)
 
-	if not (is_reporter or is_technician or is_admin):
+	if not (is_reporter or is_technician or is_instructor or is_admin):
 		messages.error(request, "You do not have permission to view this ticket.")
 		return redirect('accounts:dashboard')
 
@@ -563,14 +715,19 @@ def ticket_detail(request, pk):
 
 	# 5-Stage Visual Progress Pipeline
 	step_submitted = True
-	step_assigned = bool(ticket.assigned_technician or ticket.assigned_group)
+	step_assigned = bool(ticket.assigned_technician_id)
 	step_in_progress = (ticket.status in [TicketStatus.IN_PROGRESS, TicketStatus.RESOLVED, TicketStatus.CLOSED])
 	step_resolved = (ticket.status in [TicketStatus.RESOLVED, TicketStatus.CLOSED])
 	step_closed = (ticket.status == TicketStatus.CLOSED)
 
-	# Available status choices: Technicians CANNOT directly mark as Closed (Client confirmation required)
+	# Available status choices: Technicians & Instructors CANNOT close tickets;
+	# Admin uses the dedicated Force Close override rather than normal status updates.
 	if is_admin:
-		status_choices = TicketStatus.choices
+		status_choices = [
+			(TicketStatus.OPEN, 'Open'),
+			(TicketStatus.IN_PROGRESS, 'In Progress'),
+			(TicketStatus.RESOLVED, 'Resolved (Submit for Client Confirmation)'),
+		]
 	elif is_technician:
 		status_choices = [
 			(TicketStatus.IN_PROGRESS, 'In Progress'),
@@ -584,14 +741,45 @@ def ticket_detail(request, pk):
 	awaiting_client_confirmation = (ticket.status == TicketStatus.RESOLVED and is_reporter)
 	latest_resolution_comment = ticket.comments.filter(content__icontains='Resolved').order_by('-created_at').first()
 
+	comments = list(ticket.comments.select_related('author', 'author__profile').order_by('created_at'))
+	for comment in comments:
+		comment.display_actor_name, comment.display_actor_badge, comment.display_actor_class = get_display_actor(ticket, comment.author, request.user)
+	history_entries = [get_display_history_entry(ticket, item, request.user) for item in ticket.history.select_related('changed_by', 'changed_by__profile').order_by('-changed_at')]
+
+	available_technicians = []
+	can_allocate_technician = (is_instructor or is_admin) and ticket.status != TicketStatus.CLOSED
+	if can_allocate_technician:
+		available_technicians = User.objects.filter(
+			profile__role=UserRole.TECHNICIAN,
+			profile__is_active=True,
+			profile__is_suspended=False,
+		).select_related('profile').order_by('first_name', 'last_name', 'username')
+
+	rep_name, rep_sub, rep_visible = get_display_reporter(ticket, request.user)
+	tech_name, tech_sub, tech_visible = get_display_technician(ticket, request.user)
+	inst_name, inst_sub, inst_visible = get_display_instructor(ticket, request.user)
+
 	context = {
 		'ticket': ticket,
-		'comments': ticket.comments.select_related('author').order_by('created_at'),
-		'history': ticket.history.select_related('changed_by').order_by('-changed_at'),
+		'display_reporter_name': rep_name,
+		'display_reporter_sub': rep_sub,
+		'display_reporter_visible': rep_visible,
+		'display_technician_name': tech_name,
+		'display_technician_sub': tech_sub,
+		'display_technician_visible': tech_visible,
+		'display_instructor_name': inst_name,
+		'display_instructor_sub': inst_sub,
+		'display_instructor_visible': inst_visible,
+		'comments': comments,
+		'history': history_entries,
 		'status_choices': status_choices,
+		'available_technicians': available_technicians,
+		'can_allocate_technician': can_allocate_technician,
 		'can_update_status': (is_technician or is_admin) and (ticket.status != TicketStatus.CLOSED or is_admin),
+		'can_force_close': is_admin and ticket.status != TicketStatus.CLOSED,
 		'is_reporter': is_reporter,
 		'is_technician': is_technician,
+		'is_instructor': is_instructor,
 		'is_admin': is_admin,
 		'awaiting_client_confirmation': awaiting_client_confirmation,
 		'latest_resolution_comment': latest_resolution_comment,
@@ -643,23 +831,34 @@ def ticket_update_status(request, pk):
 			old_value=old_display,
 			new_value=new_display,
 		)
+		from .services import recalculate_category_priority
+		recalculate_category_priority(ticket.category, actor=request.user)
 
-		# If technician marked as Resolved, notify reporter to confirm
+		# If technician marked as Resolved, notify reporter to verify & notify incharge anonymously
 		if new_status == TicketStatus.RESOLVED:
 			TicketNotification.objects.create(
 				recipient=ticket.reporter,
 				ticket=ticket,
 				title=f"Ticket #{ticket.ticket_number} Marked as Resolved",
-				message=f"Technician {request.user.get_full_name() or request.user.username} has resolved your ticket '{ticket.title}'. Please verify the fix and confirm closure.",
+				message=f"The assigned technician has resolved your ticket '{ticket.title}'. Please verify the fix and confirm closure or reopen.",
 				notification_type=TicketNotification.NotificationType.RESOLVED
 			)
+			incharge = ticket.assigned_instructor or (ticket.category.incharge_instructor if ticket.category else None)
+			if incharge and incharge != request.user and incharge != ticket.reporter:
+				TicketNotification.objects.create(
+					recipient=incharge,
+					ticket=ticket,
+					title=f"Ticket #{ticket.ticket_number} Submitted for Client Verification",
+					message=f"Ticket #{ticket.ticket_number} ('{ticket.title}') was marked Resolved and is awaiting reporter confirmation.",
+					notification_type=TicketNotification.NotificationType.RESOLVED
+				)
 			try:
 				from .services import send_ticket_resolved_email
 				send_ticket_resolved_email(ticket, resolution_notes=comment_text)
 			except Exception as e:
 				import logging
 				logging.getLogger(__name__).error(f"Failed to dispatch resolution email: {e}")
-			messages.success(request, f"Ticket #{ticket.ticket_number} marked as Resolved. The client ({ticket.reporter.username}) has been notified via email and dashboard to verify and confirm closure.")
+			messages.success(request, f"Ticket #{ticket.ticket_number} marked as Resolved. The reporter has been notified via email and dashboard to verify and confirm closure.")
 		else:
 			if ticket.reporter != request.user:
 				TicketNotification.objects.create(
@@ -695,17 +894,48 @@ def ticket_update_status(request, pk):
 @login_required(login_url='accounts:login')
 @require_http_methods(['POST'])
 def ticket_confirm_resolution(request, pk):
-	"""Normal user confirmation to either Close the resolved ticket or Reopen it with feedback"""
-	ticket = get_object_or_404(Ticket, pk=pk)
-	is_reporter = (ticket.reporter == request.user)
-	is_admin = (request.user.is_staff or (hasattr(request.user, 'profile') and request.user.profile.role == UserRole.ADMIN))
-
-	if not (is_reporter or is_admin):
-		messages.error(request, "Only the user who reported this ticket (or an admin) can confirm its resolution.")
-		return redirect('tickets:detail', pk=ticket.pk)
+	"""Strictly reporter-only confirmation to Close or Reopen a resolved ticket (plus Admin emergency Force Close)."""
+	ticket = get_object_or_404(Ticket.objects.select_related('category', 'category__incharge_instructor', 'assigned_instructor', 'assigned_technician', 'reporter'), pk=pk)
+	profile = getattr(request.user, 'profile', None)
+	is_reporter = (ticket.reporter_id == request.user.id)
+	is_admin = (request.user.is_staff or (profile and profile.role == UserRole.ADMIN))
 
 	action = request.POST.get('action')
 	from .models import TicketNotification
+
+	if action == 'force_close':
+		if not is_admin:
+			messages.error(request, "Only an administrator can perform an emergency force close.")
+			return redirect('tickets:detail', pk=ticket.pk)
+
+		old_display = ticket.get_status_display()
+		ticket.status = TicketStatus.CLOSED
+		if not ticket.resolved_at:
+			ticket.resolved_at = timezone.now()
+		ticket.save()
+
+		TicketHistory.objects.create(
+			ticket=ticket,
+			changed_by=request.user,
+			field_name='status',
+			old_value=old_display,
+			new_value='Closed (Admin Override)',
+		)
+		reason = request.POST.get('closing_notes', '').strip()
+		note = "Ticket force-closed by Administrator."
+		if reason:
+			note += f"\nAdmin Note: {reason}"
+		TicketComment.objects.create(ticket=ticket, author=request.user, content=note)
+		from .services import recalculate_category_priority
+		recalculate_category_priority(ticket.category, actor=request.user)
+		messages.success(request, f"Ticket #{ticket.ticket_number} has been force-closed by Admin.")
+		return redirect('tickets:detail', pk=ticket.pk)
+
+	if not is_reporter:
+		messages.error(request, "Only the user who opened this ticket can verify, close, or reopen it.")
+		return redirect('tickets:detail', pk=ticket.pk)
+
+	incharge = ticket.assigned_instructor or (ticket.category.incharge_instructor if ticket.category else None)
 
 	if action == 'confirm_close':
 		old_display = ticket.get_status_display()
@@ -721,9 +951,9 @@ def ticket_confirm_resolution(request, pk):
 		)
 
 		feedback = request.POST.get('closing_notes', '').strip()
-		comment_body = f"✔ Resolution confirmed by client ({request.user.username}). Ticket closed."
+		comment_body = "Resolution confirmed by the reporter. Ticket closed."
 		if feedback:
-			comment_body += f"\nClient Feedback: {feedback}"
+			comment_body += f"\nReporter Feedback: {feedback}"
 
 		TicketComment.objects.create(
 			ticket=ticket,
@@ -731,15 +961,20 @@ def ticket_confirm_resolution(request, pk):
 			content=comment_body
 		)
 
-		if ticket.assigned_technician:
-			TicketNotification.objects.create(
-				recipient=ticket.assigned_technician,
-				ticket=ticket,
-				title=f"Ticket #{ticket.ticket_number} Confirmed & Closed",
-				message=f"Client {request.user.username} has verified the fix and confirmed closure of Ticket #{ticket.ticket_number}.",
-				notification_type=TicketNotification.NotificationType.CLOSED
-			)
+		notified_ids = set()
+		for staff_user in (ticket.assigned_technician, incharge):
+			if staff_user and staff_user.id != request.user.id and staff_user.id not in notified_ids:
+				notified_ids.add(staff_user.id)
+				TicketNotification.objects.create(
+					recipient=staff_user,
+					ticket=ticket,
+					title=f"Ticket #{ticket.ticket_number} Confirmed & Closed",
+					message=f"The reporter has verified the fix and confirmed closure of Ticket #{ticket.ticket_number}.",
+					notification_type=TicketNotification.NotificationType.CLOSED
+				)
 
+		from .services import recalculate_category_priority
+		recalculate_category_priority(ticket.category, actor=request.user)
 		messages.success(request, f"Thank you! You have confirmed the resolution and closed Ticket #{ticket.ticket_number}.")
 
 	elif action == 'reopen':
@@ -749,7 +984,7 @@ def ticket_confirm_resolution(request, pk):
 			return redirect('tickets:detail', pk=ticket.pk)
 
 		old_display = ticket.get_status_display()
-		ticket.status = TicketStatus.IN_PROGRESS
+		ticket.status = TicketStatus.IN_PROGRESS if ticket.assigned_technician_id else TicketStatus.OPEN
 		ticket.save()
 
 		TicketHistory.objects.create(
@@ -757,15 +992,17 @@ def ticket_confirm_resolution(request, pk):
 			changed_by=request.user,
 			field_name='status',
 			old_value=old_display,
-			new_value=f"{TicketStatus.IN_PROGRESS.label} (Reopened by client)",
+			new_value=f"{ticket.get_status_display()} (Reopened by reporter)",
 		)
+		from .services import recalculate_category_priority
+		recalculate_category_priority(ticket.category, actor=request.user)
 
 		attachment = request.FILES.get('reopen_attachment')
 		try:
 			comment = TicketComment(
 				ticket=ticket,
 				author=request.user,
-				content=f"↺ ISSUE REOPENED BY CLIENT ({request.user.username}):\n{reopen_reason}",
+				content=f"ISSUE REOPENED BY REPORTER:\n{reopen_reason}",
 				attachment=attachment
 			)
 			comment.full_clean()
@@ -775,16 +1012,27 @@ def ticket_confirm_resolution(request, pk):
 			messages.error(request, f"Attachment error: {err_msg}")
 			return redirect('tickets:detail', pk=ticket.pk)
 
-		if ticket.assigned_technician:
-			TicketNotification.objects.create(
-				recipient=ticket.assigned_technician,
-				ticket=ticket,
-				title=f"Ticket #{ticket.ticket_number} Reopened by Client",
-				message=f"Client {request.user.username} reported that the problem is not resolved: \"{reopen_reason}\"",
-				notification_type=TicketNotification.NotificationType.REOPENED
-			)
+		# Notify BOTH the Issue Incharge and Assigned Technician (in-app + email) anonymously
+		notified_ids = set()
+		for staff_user in (incharge, ticket.assigned_technician):
+			if staff_user and staff_user.id != request.user.id and staff_user.id not in notified_ids:
+				notified_ids.add(staff_user.id)
+				TicketNotification.objects.create(
+					recipient=staff_user,
+					ticket=ticket,
+					title=f"Ticket #{ticket.ticket_number} Reopened by Reporter",
+					message=f"The reporter indicated Ticket #{ticket.ticket_number} is not yet solved: \"{reopen_reason[:160]}\"",
+					notification_type=TicketNotification.NotificationType.REOPENED
+				)
 
-		messages.warning(request, f"Ticket #{ticket.ticket_number} has been reopened. Technician {ticket.assigned_technician.username if ticket.assigned_technician else 'Support Team'} has been alerted.")
+		try:
+			from .services import send_ticket_reopened_email
+			send_ticket_reopened_email(ticket, reopen_reason=reopen_reason)
+		except Exception as e:
+			import logging
+			logging.getLogger(__name__).error(f"Failed to dispatch reopen email: {e}")
+
+		messages.warning(request, f"Ticket #{ticket.ticket_number} has been reopened. Both the Issue Incharge and Assigned Technician have been notified via email and dashboard.")
 
 	return redirect('tickets:detail', pk=ticket.pk)
 
@@ -796,9 +1044,10 @@ def ticket_add_comment(request, pk):
 	ticket = get_object_or_404(Ticket, pk=pk)
 	is_reporter = (ticket.reporter == request.user)
 	is_technician = (ticket.assigned_technician == request.user)
+	is_instructor = (ticket.assigned_instructor == request.user or ticket.category.incharge_instructor == request.user)
 	is_admin = (request.user.is_staff or (hasattr(request.user, 'profile') and request.user.profile.role == UserRole.ADMIN))
 
-	if not (is_reporter or is_technician or is_admin):
+	if not (is_reporter or is_technician or is_instructor or is_admin):
 		messages.error(request, "You do not have permission to comment on this ticket.")
 		return redirect('accounts:dashboard')
 
@@ -820,22 +1069,30 @@ def ticket_add_comment(request, pk):
 			messages.error(request, f"Attachment error: {err_msg}")
 			return redirect('tickets:detail', pk=ticket.pk)
 
-		# Notify other party
+		# Notify all other ticket participants anonymously
 		from .models import TicketNotification
-		recipient = None
-		if is_reporter and ticket.assigned_technician:
-			recipient = ticket.assigned_technician
-		elif not is_reporter:
-			recipient = ticket.reporter
+		incharge = ticket.assigned_instructor or (ticket.category.incharge_instructor if ticket.category else None)
+		recipients = []
+		if is_reporter:
+			recipients = [ticket.assigned_technician, incharge]
+		elif is_technician:
+			recipients = [ticket.reporter, incharge]
+		elif is_instructor:
+			recipients = [ticket.reporter, ticket.assigned_technician]
+		else:
+			recipients = [ticket.reporter, ticket.assigned_technician, incharge]
 
-		if recipient and recipient != request.user:
-			TicketNotification.objects.create(
-				recipient=recipient,
-				ticket=ticket,
-				title=f"New Message on Ticket #{ticket.ticket_number}",
-				message=f"{request.user.username}: {content[:120]}{'...' if len(content) > 120 else ''}",
-				notification_type=TicketNotification.NotificationType.COMMENT
-			)
+		notified_ids = set()
+		for recipient in recipients:
+			if recipient and recipient.id != request.user.id and recipient.id not in notified_ids:
+				notified_ids.add(recipient.id)
+				TicketNotification.objects.create(
+					recipient=recipient,
+					ticket=ticket,
+					title=f"New Message on Ticket #{ticket.ticket_number}",
+					message=f"New message on Ticket #{ticket.ticket_number}: {content[:120]}{'...' if len(content) > 120 else ''}",
+					notification_type=TicketNotification.NotificationType.COMMENT
+				)
 
 		messages.success(request, "Message posted successfully.")
 	else:
@@ -1007,12 +1264,20 @@ def admin_solution_edit(request, pk):
 @login_required(login_url='accounts:login')
 @require_http_methods(['GET', 'POST'])
 def admin_locations(request):
-	"""Admin manager for campus buildings, blocks, and physical locations"""
+	"""Admin manager for campus buildings, blocks, and nested sub-locations (classrooms/labs)."""
 	role = getattr(request.user.profile, 'role', None) if hasattr(request.user, 'profile') else None
 	is_admin = (role == UserRole.ADMIN or request.user.is_staff)
 	if not is_admin:
 		messages.error(request, "Only administrators have permission to manage campus locations.")
 		return redirect('accounts:dashboard')
+
+	# Auto-seed Tech Park venue classrooms (1A-3C) if Tech Park exists with 0 sub-locations or DB is empty
+	if not CampusLocation.objects.exists():
+		CampusSubLocation.ensure_default_locations_and_rooms()
+	else:
+		tp = CampusLocation.objects.filter(name__iexact='Tech Park').first()
+		if tp and not tp.sub_locations.exists():
+			CampusSubLocation.ensure_default_locations_and_rooms()
 
 	if request.method == 'POST':
 		action = request.POST.get('action', 'create')
@@ -1049,18 +1314,76 @@ def admin_locations(request):
 			loc.delete()
 			messages.success(request, f"Campus location '{name}' deleted successfully.")
 			return redirect('tickets:admin_locations')
+		elif action == 'add_sub_location':
+			loc_id = request.POST.get('location_id')
+			sub_name = (request.POST.get('sub_name') or '').strip()
+			sub_type = (request.POST.get('sub_type') or CampusSubLocation.SubType.CLASSROOM).strip()
+			loc = get_object_or_404(CampusLocation, pk=loc_id)
+			if not sub_name:
+				messages.error(request, "Please enter a room / classroom / lab name.")
+			else:
+				_, created = CampusSubLocation.objects.get_or_create(
+					campus_location=loc,
+					name=sub_name,
+					defaults={'sub_type': sub_type, 'is_active': True},
+				)
+				if created:
+					messages.success(request, f"Added '{sub_name}' under {loc.name}.")
+				else:
+					messages.warning(request, f"'{sub_name}' already exists under {loc.name}.")
+			return redirect('tickets:admin_locations')
+		elif action == 'edit_sub_location':
+			sub_id = request.POST.get('sub_location_id')
+			sub_name = (request.POST.get('sub_name') or '').strip()
+			sub_type = (request.POST.get('sub_type') or CampusSubLocation.SubType.CLASSROOM).strip()
+			sub = get_object_or_404(CampusSubLocation, pk=sub_id)
+			if sub_name:
+				sub.name = sub_name
+				sub.sub_type = sub_type
+				sub.is_active = ('sub_is_active' in request.POST)
+				sub.save()
+				messages.success(request, f"Updated sub-location '{sub.name}' under {sub.campus_location.name}.")
+			return redirect('tickets:admin_locations')
+		elif action == 'delete_sub_location':
+			sub_id = request.POST.get('sub_location_id')
+			sub = get_object_or_404(CampusSubLocation, pk=sub_id)
+			label = f"{sub.campus_location.name} - {sub.name}"
+			sub.delete()
+			messages.success(request, f"Removed sub-location '{label}'.")
+			return redirect('tickets:admin_locations')
+		elif action == 'sync_venue_rooms':
+			from bookings.models import Venue
+			Venue.ensure_default_venues()
+			tp, _ = CampusLocation.objects.get_or_create(
+				name='Tech Park',
+				defaults={'code': 'TECH_PARK', 'description': 'Main Tech Park building with classrooms 1A-3C and labs.', 'is_active': True},
+			)
+			added = 0
+			for idx, v in enumerate(Venue.objects.filter(is_active=True).order_by('order', 'code'), start=1):
+				_, created = CampusSubLocation.objects.get_or_create(
+					campus_location=tp,
+					name=v.code,
+					defaults={'sub_type': CampusSubLocation.SubType.CLASSROOM, 'order': idx, 'is_active': True},
+				)
+				if created:
+					added += 1
+			messages.success(request, f"Synced Venue Booking classrooms (1A-3C) to Tech Park ({added} added).")
+			return redirect('tickets:admin_locations')
 
-	from django.db.models import Count
 	form = CampusLocationForm()
-	locations = CampusLocation.objects.prefetch_related('technician_groups').annotate(ticket_count=Count('tickets')).order_by('name')
+	locations = (
+		CampusLocation.objects
+		.prefetch_related('sub_locations')
+		.annotate(ticket_count=Count('tickets'))
+		.order_by('name')
+	)
+	total_sub_locations = CampusSubLocation.objects.count()
 
 	return render(request, 'tickets/admin_locations.html', {
 		'form': form,
 		'locations': locations,
 		'total_locations': locations.count(),
 		'active_locations': sum(1 for l in locations if l.is_active),
+		'total_sub_locations': total_sub_locations,
+		'sub_type_choices': CampusSubLocation.SubType.choices,
 	})
-
-
-
-

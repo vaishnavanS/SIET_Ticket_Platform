@@ -1,868 +1,577 @@
-{% load static %}
-<!DOCTYPE html>
-<html lang="en">
-<head>
-    <link rel="icon" type="image/jpeg" href="{% static 'images/logo.jpg' %}">
-    <link rel="shortcut icon" type="image/jpeg" href="{% static 'images/logo.jpg' %}">
-    <link rel="icon" type="image/x-icon" href="/favicon.ico">
-    <link rel="icon" type="image/png" sizes="32x32" href="{% static 'images/favicon.png' %}?v=3">
-    <link rel="apple-touch-icon" href="{% static 'images/favicon.png' %}?v=3">
+{% extends 'base_app.html' %}
+{% block title %}Report an Issue{% endblock %}
 
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Report an Issue - SIET Helpdesk</title>
-    <link rel="stylesheet" href="{% static 'css/role_dashboard.css' %}?v=4.0">
-    <style>
-        .report-issue-shell {
-            width: min(840px, 94%);
-            margin: 28px auto 60px auto;
-        }
+{% block extra_head %}
+<style>
+    .glpi-wizard-grid {
+        display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(290px, 0.95fr);
+        gap: 22px; align-items: start;
+    }
+    .glpi-step-card {
+        background: #ffffff; border: 1px solid var(--siet-border); border-radius: 12px;
+        margin-bottom: 18px; overflow: hidden; box-shadow: 0 2px 8px rgba(6, 59, 12, .04);
+    }
+    .glpi-step-head {
+        display: flex; align-items: center; gap: 12px; padding: 14px 18px;
+        background: #f8fcf7; border-bottom: 1px solid var(--siet-border);
+    }
+    .glpi-step-num {
+        width: 28px; height: 28px; border-radius: 50%; background: var(--siet-green-900); color: #fff;
+        font-size: 13px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+    }
+    .glpi-step-head h2 { margin: 0; font-size: 15.5px; font-weight: 700; color: var(--siet-green-900); }
+    .glpi-step-head p { margin: 2px 0 0; font-size: 12.5px; color: var(--siet-muted); }
+    .glpi-step-body { padding: 18px; }
 
-        .report-page-header {
-            margin-bottom: 24px;
-            padding: 4px 2px 0 2px;
-        }
-        .report-page-title {
-            margin: 0 0 8px 0;
-            font-size: 28px;
-            font-weight: 700;
-            color: #0f172a;
-            letter-spacing: -0.4px;
-            line-height: 1.25;
-        }
-        .report-page-sub {
-            margin: 0;
-            font-size: 14.5px;
-            color: #64748b;
-            line-height: 1.55;
-            max-width: 680px;
-        }
+    /* Step 1: Category Tiles */
+    .choice-grid {
+        display: grid; grid-template-columns: repeat(auto-fill, minmax(185px, 1fr)); gap: 10px;
+    }
+    .choice-tile {
+        text-align: left; padding: 13px 14px; border-radius: 10px; border: 1.5px solid #cde0ca;
+        background: #fbfdfb; color: var(--siet-text); cursor: pointer; transition: all .15s ease;
+        display: flex; flex-direction: column; gap: 5px; font-family: inherit;
+    }
+    .choice-tile:hover { border-color: var(--siet-green-600); background: #f2faf1; transform: translateY(-1px); }
+    .choice-tile.selected {
+        border-color: var(--siet-green-900); background: #063b0c; color: #ffffff;
+        box-shadow: 0 6px 16px rgba(6, 59, 12, .18);
+    }
+    .choice-tile strong { font-size: 13.5px; font-weight: 700; display: flex; align-items: center; gap: 7px; }
+    .choice-tile small { font-size: 11.5px; color: var(--siet-muted); line-height: 1.35; }
+    .choice-tile.selected small { color: #cce8ce; }
 
-        /* Quick Solutions Notice Banner */
-        .quick-solutions-banner {
-            background: #ffffff;
-            border: 1px solid #e2e8f0;
-            border-radius: 10px;
-            padding: 14px 20px;
-            margin-bottom: 22px;
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            gap: 16px;
-            flex-wrap: wrap;
-            box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
-        }
-        .quick-solutions-text {
-            display: flex;
-            align-items: center;
-            gap: 12px;
-            flex: 1;
-            min-width: 260px;
-        }
-        .quick-solutions-icon {
-            font-size: 22px;
-            line-height: 1;
-            flex-shrink: 0;
-        }
-        .quick-solutions-title {
-            font-size: 13.5px;
-            font-weight: 700;
-            color: #0f172a;
-            display: block;
-            margin-bottom: 2px;
-        }
-        .quick-solutions-sub {
-            font-size: 12.5px;
-            color: #64748b;
-            display: block;
-        }
-        .quick-solutions-link {
-            font-size: 12.5px;
-            font-weight: 700;
-            color: #15803d;
-            text-decoration: none;
-            background: #f0fdf4;
-            padding: 7px 14px;
-            border-radius: 7px;
-            border: 1px solid #bbf7d0;
-            transition: all 0.15s ease;
-            white-space: nowrap;
-        }
-        .quick-solutions-link:hover {
-            background: #15803d;
-            color: #ffffff;
-            border-color: #15803d;
-        }
+    /* Step 2: Clickable Issue Option Pills */
+    .preset-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(215px, 1fr)); gap: 10px; }
+    .preset-tile {
+        text-align: left; padding: 12px 14px; border-radius: 9px; border: 1.5px solid #cde0ca;
+        background: #ffffff; color: var(--siet-text); cursor: pointer; transition: all .15s ease;
+        display: flex; flex-direction: column; gap: 4px; font-family: inherit;
+    }
+    .preset-tile:hover { border-color: var(--siet-green-600); background: #f5faf3; }
+    .preset-tile.selected {
+        border-color: var(--siet-green-700); background: #e8f6e7; box-shadow: 0 0 0 3px rgba(47, 124, 56, .14);
+    }
+    .preset-tile strong { font-size: 13.5px; color: var(--siet-green-900); display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+    .preset-tile small { font-size: 12px; color: var(--siet-muted); line-height: 1.35; }
 
-        /* Unified Form Step Cards */
-        .form-step-card {
-            background: #ffffff;
-            border: 1px solid #e2e8f0;
-            border-radius: 12px;
-            padding: 24px 28px;
-            margin-bottom: 20px;
-            box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
-            transition: border-color 0.15s ease, box-shadow 0.15s ease;
-        }
-        .form-step-card:hover {
-            border-color: #cbd5e1;
-            box-shadow: 0 4px 12px rgba(15, 23, 42, 0.05);
-        }
-        .form-step-header {
-            display: flex;
-            align-items: center;
-            gap: 12px;
-            margin-bottom: 20px;
-            padding-bottom: 12px;
-            border-bottom: 1px solid #f1f5f9;
-        }
-        .form-step-number {
-            width: 30px;
-            height: 30px;
-            border-radius: 8px;
-            background: #f0fdf4;
-            color: #15803d;
-            border: 1.5px solid #bbf7d0;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            font-size: 14px;
-            font-weight: 800;
-            flex-shrink: 0;
-        }
-        .form-step-title {
-            margin: 0;
-            font-size: 16px;
-            font-weight: 700;
-            color: #0f172a;
-        }
-        .form-step-desc {
-            margin: 2px 0 0 0;
-            font-size: 13px;
-            color: #64748b;
-        }
+    /* Step 3: Campus Block & Room Grid */
+    .block-pill-row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+    .block-pill {
+        padding: 9px 14px; border-radius: 9px; border: 1.5px solid #cde0ca; background: #fff;
+        color: var(--siet-text); font-size: 13px; font-weight: 700; cursor: pointer;
+        display: inline-flex; align-items: center; gap: 7px; transition: all .15s ease; font-family: inherit;
+    }
+    .block-pill:hover { border-color: var(--siet-green-600); background: #f3faf2; }
+    .block-pill.selected { background: var(--siet-green-900); border-color: var(--siet-green-900); color: #ffffff; }
 
-        /* Location Section inside Card 1 */
-        .location-composite-box {
-            background: #f8fafc;
-            border: 1px solid #e2e8f0;
-            border-radius: 10px;
-            padding: 18px 20px;
-            margin-top: 18px;
-        }
-        .location-box-header {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            margin-bottom: 14px;
-            flex-wrap: wrap;
-            gap: 8px;
-        }
-        .location-box-title {
-            font-size: 13.5px;
-            font-weight: 700;
-            color: #0f172a;
-            display: block;
-        }
-        .location-box-subtitle {
-            color: #64748b;
-            font-size: 12px;
-            display: block;
-            margin-top: 2px;
-        }
-        .auto-dispatch-badge {
-            font-size: 10.5px;
-            font-weight: 700;
-            letter-spacing: 0.5px;
-            background: #e0f2fe;
-            color: #0369a1;
-            padding: 3px 8px;
-            border-radius: 4px;
-        }
+    .subloc-box {
+        background: #f8fcf7; border: 1px solid #d7e8d5; border-radius: 10px; padding: 14px;
+    }
+    .subloc-group-label {
+        font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .6px;
+        color: var(--siet-muted); margin: 0 0 8px; display: block;
+    }
+    .subloc-grid { display: flex; flex-wrap: wrap; gap: 8px; }
+    .subloc-chip {
+        min-width: 64px; padding: 8px 13px; border-radius: 8px; border: 1.5px solid #c5ddc2;
+        background: #ffffff; color: var(--siet-green-900); font-size: 13px; font-weight: 700;
+        cursor: pointer; transition: all .14s ease; text-align: center; font-family: inherit;
+    }
+    .subloc-chip:hover { border-color: var(--siet-green-600); background: #ecf7eb; }
+    .subloc-chip.selected { background: var(--siet-green-700); border-color: var(--siet-green-700); color: #ffffff; }
 
-        .location-chips-row {
-            display: flex;
-            flex-wrap: wrap;
-            gap: 6px;
-            margin-top: 8px;
-            align-items: center;
-        }
-        .location-chip-btn {
-            background: #ffffff;
-            color: #334155;
-            border: 1px solid #cbd5e1;
-            border-radius: 6px;
-            padding: 4px 10px;
-            font-size: 12px;
-            font-weight: 600;
-            cursor: pointer;
-            transition: all 0.15s ease;
-            display: inline-flex;
-            align-items: center;
-            gap: 4px;
-        }
-        .location-chip-btn:hover {
-            background: #15803d;
-            color: #ffffff;
-            border-color: #15803d;
-        }
+    /* Step 4: Urgency Cards */
+    .urgency-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+    .urgency-card {
+        padding: 11px 12px; border-radius: 9px; border: 1.5px solid #cde0ca; background: #fff;
+        cursor: pointer; text-align: left; transition: all .15s ease; font-family: inherit;
+        border-top: 3px solid #9ab89a;
+    }
+    .urgency-card[data-urg="low"] { border-top-color: #2f7c38; }
+    .urgency-card[data-urg="medium"] { border-top-color: #0b5cab; }
+    .urgency-card[data-urg="high"] { border-top-color: #d98a0b; }
+    .urgency-card[data-urg="critical"] { border-top-color: #b3261e; }
+    .urgency-card.selected { background: #eef7ed; border-color: var(--siet-green-900); box-shadow: 0 0 0 3px rgba(6, 59, 12, .1); }
+    .urgency-card strong { display: block; font-size: 13.5px; color: var(--siet-text); margin-bottom: 2px; }
+    .urgency-card small { font-size: 11.5px; color: var(--siet-muted); }
 
-        .location-composite-grid {
-            display: grid;
-            grid-template-columns: 1fr 1fr;
-            gap: 16px;
-        }
-        @media (max-width: 640px) {
-            .report-issue-shell { width: 94%; margin: 18px auto 40px auto; }
-            .report-page-title { font-size: 24px; }
-            .report-page-sub { font-size: 13.5px; }
-            .location-composite-grid { grid-template-columns: 1fr; }
-        }
-        .location-preview-pill {
-            background: #f0fdf4;
-            border: 1px solid #bbf7d0;
-            border-radius: 8px;
-            padding: 9px 14px;
-            margin-top: 14px;
-            display: flex;
-            align-items: center;
-            gap: 10px;
-        }
-        .preview-tag {
-            font-size: 10px;
-            font-weight: 700;
-            letter-spacing: 0.5px;
-            background: #15803d;
-            color: #ffffff;
-            padding: 2px 7px;
-            border-radius: 4px;
-            text-transform: uppercase;
-            flex-shrink: 0;
-        }
-        .preview-val {
-            font-size: 13px;
-            font-weight: 700;
-            color: #14532d;
-        }
+    .optional-toggle-btn {
+        background: transparent; border: 1px dashed #9ec29a; color: var(--siet-green-700);
+        padding: 7px 12px; border-radius: 7px; font-size: 12.5px; font-weight: 700; cursor: pointer;
+        display: inline-flex; align-items: center; gap: 6px; margin-top: 12px; font-family: inherit;
+    }
+    .optional-toggle-btn:hover { background: #f2faf1; }
 
-        /* Form Input Fields */
-        .field {
-            margin-bottom: 18px;
-        }
-        .field:last-child {
-            margin-bottom: 0;
-        }
-        .field label {
-            display: block;
-            font-size: 13.5px;
-            font-weight: 600;
-            color: #1e293b;
-            margin-bottom: 7px;
-        }
-        .field input[type="text"],
-        .field input[type="number"],
-        .field input[type="email"],
-        .field select,
-        .field textarea {
-            width: 100%;
-            padding: 10px 14px;
-            border: 1px solid #cbd5e1;
-            border-radius: 8px;
-            font-size: 14px;
-            font-family: inherit;
-            color: #0f172a;
-            background: #ffffff;
-            box-sizing: border-box;
-            transition: border-color 0.15s ease, box-shadow 0.15s ease;
-        }
-        .field input[type="text"]:focus,
-        .field input[type="number"]:focus,
-        .field input[type="email"]:focus,
-        .field select:focus,
-        .field textarea:focus {
-            outline: none;
-            border-color: #15803d;
-            box-shadow: 0 0 0 3px rgba(21, 128, 61, 0.12);
-        }
-        .field-help {
-            display: block;
-            margin-top: 5px;
-            font-size: 12px;
-            color: #64748b;
-        }
-        .field-error {
-            display: block;
-            margin-top: 5px;
-            font-size: 12px;
-            color: #dc2626;
-            font-weight: 600;
-        }
+    /* Right Sticky GLPI Summary */
+    .summary-sticky { position: sticky; top: 74px; }
+    .summary-card {
+        background: #ffffff; border: 1.5px solid var(--siet-border); border-radius: 12px;
+        overflow: hidden; box-shadow: 0 4px 18px rgba(6, 59, 12, .07);
+    }
+    .summary-head { background: var(--siet-green-900); color: #ffffff; padding: 16px 18px; }
+    .summary-head h3 { margin: 0 0 3px; font-size: 16px; font-weight: 700; }
+    .summary-head p { margin: 0; font-size: 12px; color: #bfe4c3; }
+    .summary-body { padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; }
+    .summary-row {
+        display: flex; justify-content: space-between; align-items: flex-start; gap: 10px;
+        padding-bottom: 10px; border-bottom: 1px solid #eef4ec; font-size: 13px;
+    }
+    .summary-row span { color: var(--siet-muted); font-weight: 600; flex-shrink: 0; }
+    .summary-row strong { color: var(--siet-text); text-align: right; word-break: break-word; }
+    .summary-row strong.empty { color: #94a3b8; font-weight: 500; }
 
-        /* Attachment Dropzone */
-        .attachment-drop-box {
-            border: 2px dashed #cbd5e1;
-            border-radius: 10px;
-            padding: 22px 18px;
-            background: #f8fafc;
-            text-align: center;
-            transition: all 0.2s ease;
-            cursor: pointer;
-        }
-        .attachment-drop-box:hover {
-            border-color: #15803d;
-            background: #f0fdf4;
-        }
-        .attachment-drop-box input[type="file"] {
-            margin-top: 8px;
-            font-size: 13px;
-        }
+    .upload-zone {
+        margin-top: 14px; padding: 14px; border: 1.5px dashed #b7d6b3; border-radius: 10px;
+        background: #fbfdfb;
+    }
+    .empty-hint {
+        padding: 16px; border-radius: 9px; background: #f8fcf7; border: 1px dashed #c5ddc2;
+        color: var(--siet-muted); font-size: 13px; text-align: center;
+    }
 
-        /* Action Buttons */
-        .btn-submit-issue {
-            background: linear-gradient(135deg, #094017 0%, #15803d 100%);
-            color: #ffffff;
-            border: none;
-            padding: 12px 28px;
-            border-radius: 8px;
-            font-size: 14.5px;
-            font-weight: 700;
-            cursor: pointer;
-            box-shadow: 0 2px 8px rgba(9, 64, 23, 0.2);
-            transition: transform 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
-            display: inline-flex;
-            align-items: center;
-            gap: 8px;
-        }
-        .btn-submit-issue:hover {
-            transform: translateY(-1px);
-            box-shadow: 0 4px 14px rgba(9, 64, 23, 0.28);
-            background: linear-gradient(135deg, #063b0c 0%, #166534 100%);
-        }
-    </style>
-</head>
-<body>
-    <!-- Role-Aware Topbar -->
-    <header class="topbar">
-        <div class="topbar-left">
-            <button id="hamburgerBtn" class="hamburger-btn" type="button" aria-label="Open Menu">
-                <span></span>
-                <span></span>
-                <span></span>
-            </button>
-            <strong>SIET Helpdesk</strong>
-        </div>
-        <nav>
-            {% if request.user.profile.role == 'admin' or request.user.is_staff %}
-                <a href="{% url 'accounts:admin_dashboard' %}">Overview</a>
-                <div class="dropdown">
-                    <button class="dropdown-btn" type="button">Administration ▾</button>
-                    <div class="dropdown-menu">
-                        <a href="{% url 'accounts:admin_users' %}">Users</a>
-                        <a href="{% url 'accounts:admin_groups' %}">Technician groups</a>
-                        <a href="{% url 'tickets:admin_locations' %}">Campus Locations</a>
-                        <a href="{% url 'tickets:form_builder' %}">Forms & Dynamic Studio</a>
-                        <a href="{% url 'tickets:admin_solutions' %}">Solutions & Quick Fixes</a>
-                        <a href="{% url 'accounts:admin_email_settings' %}">Email & SMTP Settings</a>
+    @media (max-width: 960px) {
+        .glpi-wizard-grid { grid-template-columns: 1fr; }
+        .summary-sticky { position: static; }
+    }
+    @media (max-width: 600px) {
+        .urgency-grid { grid-template-columns: 1fr 1fr; }
+        .choice-grid, .preset-grid { grid-template-columns: 1fr; }
+    }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="page-heading">
+    <div>
+        <p class="eyebrow">GUIDED ISSUE REPORTING</p>
+        <h1>Report a Campus Issue</h1>
+        <p>Select your issue category, specific problem, and campus classroom or lab in a few taps — no typing required.</p>
+    </div>
+    <a href="{% url 'tickets:my_tickets' %}" class="secondary-button">{% icon 'ticket' 15 %}<span>My Tickets</span></a>
+</div>
+
+{% if form.errors %}
+<div class="alert alert-error" style="margin-bottom:18px;">
+    <strong>Please review the selections below:</strong>
+    {% for field, errs in form.errors.items %}
+        <div>{{ field }}: {{ errs|striptags }}</div>
+    {% endfor %}
+</div>
+{% endif %}
+
+<form method="post" enctype="multipart/form-data" id="glpiTicketForm">
+    {% csrf_token %}
+    <!-- Hidden bound fields populated automatically by clicks -->
+    <input type="hidden" name="category" id="id_category" value="{{ preselected_category_id }}">
+    <input type="hidden" name="issue_preset" id="id_issue_preset" value="">
+    <input type="hidden" name="campus_location" id="id_campus_location" value="">
+    <input type="hidden" name="sub_location" id="id_sub_location" value="">
+    <input type="hidden" name="location" id="id_location" value="">
+
+    <div class="glpi-wizard-grid">
+        <div>
+            <!-- STEP 1: ISSUE CATEGORY -->
+            <section class="glpi-step-card">
+                <div class="glpi-step-head">
+                    <span class="glpi-step-num">1</span>
+                    <div>
+                        <h2>Choose Issue Category</h2>
+                        <p>Your ticket is routed automatically to the dedicated Incharge for this category.</p>
                     </div>
                 </div>
-                <a href="{% url 'tickets:catalog_manager' %}">Service Catalog</a>
-                <a href="{% url 'accounts:admin_tickets' %}">Issue Reports</a>
-            {% elif request.user.profile.role == 'technician' %}
-                <a href="{% url 'accounts:technician_dashboard' %}">Home</a>
-                <a href="{% url 'tickets:solutions_list' %}">Solutions</a>
-                <a href="{% url 'tickets:admin_solutions' %}">Solutions Manager</a>
-                <a href="{% url 'tickets:my_tickets' %}">My Tickets</a>
-                <a href="{% url 'tickets:create' %}" class="active">Report Issue</a>
-            {% else %}
-                <a href="{% url 'accounts:user_dashboard' %}">Home</a>
-                <a href="{% url 'tickets:solutions_list' %}">Solutions</a>
-                <a href="{% url 'tickets:user_catalog' %}">Service Catalog</a>
-                <a href="{% url 'tickets:my_tickets' %}">My Tickets & History</a>
-                <a href="{% url 'tickets:create' %}" class="active">Report an Issue</a>
-            {% endif %}
-
-            {% include 'includes/notification_bell.html' %}
-            <div class="user-profile-menu">
-                <button type="button" class="user-avatar-btn" id="userAvatarBtn" onclick="toggleProfileDropdown(event)" aria-label="User profile">
-                    <span class="avatar-circle">{{ request.user.profile.get_initials }}</span>
-                    <span class="user-dropdown-arrow">▾</span>
-                </button>
-                <div class="profile-dropdown-card" id="profileDropdownCard">
-                    <a href="{% url 'accounts:profile' %}" class="dropdown-item">Profile</a>
-                    <div class="dropdown-divider"></div>
-                    <a href="{% url 'accounts:logout' %}" class="dropdown-item">Log out</a>
+                <div class="glpi-step-body">
+                    <div class="choice-grid" id="categoryGrid"></div>
                 </div>
-            </div>
-        </nav>
-    </header>
+            </section>
 
-    <!-- Role-Aware Mobile Sidebar Drawer -->
-    <div id="sidebarBackdrop" class="sidebar-backdrop"></div>
-    <aside id="mobileSidebar" class="mobile-sidebar">
-        <div class="sidebar-header">
-            <button id="sidebarCloseBtn" class="sidebar-close-btn" type="button" aria-label="Close Menu">✕</button>
-            <div class="sidebar-brand">
-                <strong>SIET Helpdesk</strong>
-            </div>
-        </div>
-        <nav class="sidebar-nav">
-            {% if request.user.profile.role == 'admin' or request.user.is_staff %}
-                <a href="{% url 'accounts:admin_dashboard' %}" class="sidebar-link">Overview</a>
-                <a href="{% url 'accounts:admin_users' %}" class="sidebar-link">Users</a>
-                <a href="{% url 'accounts:admin_groups' %}" class="sidebar-link">Technician Groups</a>
-                <a href="{% url 'tickets:admin_locations' %}" class="sidebar-link">Campus Locations</a>
-                <a href="{% url 'tickets:form_builder' %}" class="sidebar-link">Forms & Dynamic Studio</a>
-                <a href="{% url 'tickets:admin_solutions' %}" class="sidebar-link">Solutions & Quick Fixes</a>
-                <a href="{% url 'accounts:admin_email_settings' %}" class="sidebar-link">Email & SMTP Settings</a>
-                <a href="{% url 'tickets:catalog_manager' %}" class="sidebar-link">Service Catalog</a>
-                <a href="{% url 'accounts:admin_tickets' %}" class="sidebar-link">Issue Reports</a>
-            {% elif request.user.profile.role == 'technician' %}
-                <a href="{% url 'accounts:technician_dashboard' %}" class="sidebar-link">Home</a>
-                <a href="{% url 'tickets:solutions_list' %}" class="sidebar-link">Solutions</a>
-                <a href="{% url 'tickets:admin_solutions' %}" class="sidebar-link">Solutions Manager</a>
-                <a href="{% url 'tickets:my_tickets' %}" class="sidebar-link">My Tickets</a>
-                <a href="{% url 'tickets:create' %}" class="sidebar-link active">Report an Issue</a>
-            {% else %}
-                <a href="{% url 'accounts:user_dashboard' %}" class="sidebar-link">Home</a>
-                <a href="{% url 'tickets:solutions_list' %}" class="sidebar-link">Solutions</a>
-                <a href="{% url 'tickets:user_catalog' %}" class="sidebar-link">Service Catalog</a>
-                <a href="{% url 'tickets:my_tickets' %}" class="sidebar-link">My Tickets & History</a>
-                <a href="{% url 'tickets:create' %}" class="sidebar-link active">Report an Issue</a>
-            {% endif %}
-            {% include 'includes/sidebar_notifications.html' %}
-            <a href="{% url 'accounts:profile' %}" class="sidebar-link">My Profile</a>
-            <a href="{% url 'accounts:logout' %}" class="sidebar-link logout">Logout</a>
-        </nav>
-    </aside>
+            <!-- STEP 2: SPECIFIC ISSUE (ZERO TYPING) -->
+            <section class="glpi-step-card">
+                <div class="glpi-step-head">
+                    <span class="glpi-step-num">2</span>
+                    <div>
+                        <h2>Choose Specific Problem</h2>
+                        <p>Tap the matching option — title and description are filled automatically.</p>
+                    </div>
+                </div>
+                <div class="glpi-step-body">
+                    <div id="presetContainer">
+                        <div class="empty-hint">Select an Issue Category in Step 1 to view clickable issue options.</div>
+                    </div>
 
-    <main class="page-shell report-issue-shell">
-        <!-- Page Header -->
-        <div class="report-page-header">
-            <h1 class="report-page-title">Report an Issue</h1>
-            <p class="report-page-sub">Submit technical, classroom, laboratory, or network requests. Your issue is automatically dispatched to the allocated campus team based on category and location.</p>
+                    <div id="otherTitleWrap" style="display:none; margin-top:14px;">
+                        <div class="field" style="margin-bottom:10px;">
+                            <label for="id_title">Brief Issue Summary *</label>
+                            <input type="text" name="title" id="id_title" placeholder="Short summary of your issue...">
+                        </div>
+                    </div>
+
+                    <button type="button" class="optional-toggle-btn" id="toggleExtraNoteBtn" onclick="toggleOptionalNote()">
+                        {% icon 'plus' 13 %}<span>Add Optional Note (not required)</span>
+                    </button>
+                    <div id="optionalNoteWrap" style="display:none; margin-top:12px;">
+                        <div class="field" style="margin-bottom:0;">
+                            <label for="id_description">Optional Additional Details</label>
+                            <textarea name="description" id="id_description" rows="3" placeholder="Optional: system number, error code, or extra hint..."></textarea>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- STEP 3: CAMPUS BLOCK & SUB-LOCATION (TECH PARK 1A-3C ETC.) -->
+            <section class="glpi-step-card">
+                <div class="glpi-step-head">
+                    <span class="glpi-step-num">3</span>
+                    <div>
+                        <h2>Choose Campus Block &amp; Classroom / Lab</h2>
+                        <p>Select your building (e.g., Tech Park) and tap the exact classroom (1A - 3C) or lab.</p>
+                    </div>
+                </div>
+                <div class="glpi-step-body">
+                    <div class="block-pill-row" id="blockGrid"></div>
+                    <div id="subLocContainer">
+                        <div class="empty-hint">Select a Campus Block above to choose a classroom, lab, or hall.</div>
+                    </div>
+
+                    <button type="button" class="optional-toggle-btn" id="toggleRoomNoteBtn" onclick="toggleOptionalRoomNote()">
+                        {% icon 'map-pin' 13 %}<span>Add Seat / Table / Custom Room (optional)</span>
+                    </button>
+                    <div id="optionalRoomWrap" style="display:none; margin-top:12px;">
+                        <div class="field" style="margin-bottom:0;">
+                            <label for="id_location_details">Specific Table / System / Other Room (Optional)</label>
+                            <input type="text" name="location_details" id="id_location_details" placeholder="e.g., System #14, Row 2, Near Podium">
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- STEP 4: OPTIONAL SCREENSHOT & AUTOMATIC PRIORITY -->
+            <section class="glpi-step-card">
+                <div class="glpi-step-head">
+                    <span class="glpi-step-num">4</span>
+                    <div>
+                        <h2>Optional Photo &amp; Automatic Priority</h2>
+                        <p>Attach a screenshot if helpful. Priority is assigned automatically by campus impact.</p>
+                    </div>
+                </div>
+                <div class="glpi-step-body">
+                    <div class="privacy-note" style="margin-bottom:14px;">
+                        {% icon 'bar-chart' 16 %}
+                        <span><strong>Smart Impact Priority:</strong> To ensure fairness across campus, priority is automatically calculated by the system by comparing active reports in this category. Issues affecting multiple users are automatically escalated to <strong>High</strong> or <strong>Critical</strong>.</span>
+                    </div>
+
+                    <div class="upload-zone" style="margin-top:0;">
+                        <label for="id_attachment" style="display:flex; align-items:center; gap:7px; font-size:13px; font-weight:700; color:var(--siet-green-900); margin-bottom:8px;">
+                            {% icon 'paperclip' 15 %}<span>Attach Screenshot or Photo (Optional, max {{ max_attachment_size_mb }} MB)</span>
+                        </label>
+                        <input type="file" name="attachment" id="id_attachment" accept=".jpg,.jpeg,.png,.gif">
+                    </div>
+                </div>
+            </section>
         </div>
 
-        <!-- Quick Solutions Notice Banner -->
-        <div class="quick-solutions-banner">
-            <div class="quick-solutions-text">
-                <span class="quick-solutions-icon" style="display: inline-flex; align-items: center; justify-content: center;">
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                        <line x1="9" y1="18" x2="15" y2="18"></line>
-                        <line x1="10" y1="22" x2="14" y2="22"></line>
-                        <path d="M15.09 14c.18-.98.65-1.74 1.41-2.5A4.65 4.65 0 0 0 18 8 6 6 0 0 0 6 8c0 1 .23 2.23 1.5 3.5A4.61 4.61 0 0 1 8.91 14"></path>
-                    </svg>
-                </span>
-                <div>
-                    <strong class="quick-solutions-title">Experiencing a Wi-Fi, LAN, or SEB issue?</strong>
-                    <span class="quick-solutions-sub">Check our self-help diagnostic guides to solve common problems in seconds without waiting for a technician.</span>
+        <!-- RIGHT STICKY GLPI TICKET SUMMARY -->
+        <aside class="summary-sticky">
+            <div class="summary-card">
+                <div class="summary-head">
+                    <h3>Ticket Summary</h3>
+                    <p>Review your selections and submit in one tap.</p>
                 </div>
-            </div>
-            <a href="{% url 'tickets:solutions_list' %}" target="_blank" class="quick-solutions-link">
-                View Quick Fixes &nearr;
-            </a>
-        </div>
-
-        <section class="panel form-panel" style="background: transparent; border: none; padding: 0; box-shadow: none;">
-            <form method="post" enctype="multipart/form-data" id="ticket-report-form">
-                {% csrf_token %}
-                {% if form.errors %}
-                <div class="form-errors alert alert-error" style="background: #fde9e7; color: #a03f35; border: 1px solid #f9c9c5; padding: 12px 16px; border-radius: 8px; margin-bottom: 18px; font-weight: 600;">
-                    Please correct the errors in the form before submitting.
-                    {% if form.non_field_errors %}<div>{{ form.non_field_errors }}</div>{% endif %}
-                </div>
-                {% endif %}
-
-                <!-- Dynamic Problem Deflection Callout -->
-                <div id="dynamic-solution-suggestion" style="display: none; background: #f0fdf4; border: 1.5px solid #86efac; border-radius: 10px; padding: 16px 20px; margin-bottom: 20px; box-shadow: 0 2px 8px rgba(22, 101, 52, 0.08);">
-                    <div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; flex-wrap: wrap;">
-                        <div>
-                            <strong id="solution-suggestion-title" style="display: block; font-size: 14px; color: #166534; margin-bottom: 4px;">Recommended Self-Fix</strong>
-                            <p id="solution-suggestion-desc" style="margin: 0; font-size: 13px; color: #276738; line-height: 1.5;"></p>
-                        </div>
-                        <a id="solution-suggestion-link" href="#" target="_blank" style="background: #ffffff; border: 1px solid #86efac; color: #15803d; font-size: 13px; font-weight: 700; padding: 7px 16px; border-radius: 6px; text-decoration: none; white-space: nowrap; align-self: center; box-shadow: 0 1px 3px rgba(0,0,0,0.06);">
-                            Open Solution Guide &nearr;
-                        </a>
+                <div class="summary-body">
+                    <div class="summary-row">
+                        <span>Category</span>
+                        <strong id="sumCategory" class="empty">Not selected</strong>
                     </div>
-                </div>
-
-                <!-- CARD 1: Issue Classification & Campus Location -->
-                <div class="form-step-card">
-                    <div class="form-step-header">
-                        <div class="form-step-number">1</div>
-                        <div>
-                            <h2 class="form-step-title">Classification & Campus Location</h2>
-                            <p class="form-step-desc">Specify what problem you are facing and where on campus you are located.</p>
-                        </div>
+                    <div class="summary-row">
+                        <span>Issue</span>
+                        <strong id="sumIssue" class="empty">Not selected</strong>
+                    </div>
+                    <div class="summary-row">
+                        <span>Location</span>
+                        <strong id="sumLocation" class="empty">Not selected</strong>
+                    </div>
+                    <div class="summary-row">
+                        <span>Priority</span>
+                        <strong id="sumUrgency" style="color:var(--siet-green-700);">Auto (By Impact)</strong>
                     </div>
 
-                    {{ form.category }}
-
-                    <div class="field">
-                        <label for="{{ form.title.id_for_label }}">{{ form.title.label|default:"Issue Title" }} *</label>
-                        {{ form.title }}
-                        {% if form.title.errors %}<small class="field-error">{{ form.title.errors|striptags }}</small>{% endif %}
+                    <div class="privacy-note" style="margin:2px 0;">
+                        {% icon 'shield' 15 %}
+                        <span><strong>Anonymous Mode:</strong> Your name &amp; email are hidden from the Incharge and Technician.</span>
                     </div>
 
-                    <div class="field">
-                        <label for="{{ form.urgency.id_for_label }}">{{ form.urgency.label|default:"Urgency Level" }} *</label>
-                        {{ form.urgency }}
-                        {% if form.urgency.errors %}<small class="field-error">{{ form.urgency.errors|striptags }}</small>{% endif %}
-                    </div>
+                    <div id="validationWarning" class="alert alert-error" style="display:none; margin:0; font-size:12.5px; padding:10px 12px;"></div>
 
-                    <!-- Campus Location Block & Room / Lab Details -->
-                    <div class="location-composite-box">
-                        <div class="location-box-header">
-                            <div>
-                                <strong class="location-box-title">Campus Block & Room / Lab Details</strong>
-                                <small class="location-box-subtitle">Select the campus building and specify your room, lab, or floor so technicians find you immediately.</small>
-                            </div>
-                            <span class="auto-dispatch-badge">AUTO ROUTING</span>
-                        </div>
-
-                        <div class="location-composite-grid">
-                            <div class="field" style="margin-bottom: 0;">
-                                <label for="{{ form.campus_location.id_for_label }}">{{ form.campus_location.label|default:"Campus Block / Location" }} *</label>
-                                {{ form.campus_location }}
-                                {% if form.campus_location.errors %}<small class="field-error">{{ form.campus_location.errors|striptags }}</small>{% endif %}
-                            </div>
-
-                            <div class="field" style="margin-bottom: 0;">
-                                <label for="{{ form.location_details.id_for_label }}">{{ form.location_details.label|default:"Room / Lab / Specific Details" }} *</label>
-                                {{ form.location_details }}
-                                <small class="muted" style="font-size: 11.5px; color: #64748b; margin-top: 5px; display: block;">
-                                    e.g. VLSI Lab, Lab 2 - Table 4, Room 304, Server Room
-                                </small>
-                                {% if form.location_details.errors %}<small class="field-error">{{ form.location_details.errors|striptags }}</small>{% endif %}
-                            </div>
-                        </div>
-
-                        {% if campus_locations %}
-                        <div class="location-chips-row" style="margin-top: 14px; padding-top: 12px; border-top: 1px dashed #e2e8f0;">
-                            <span style="font-size: 11.5px; color: #64748b; font-weight: 600;">Quick Select:</span>
-                            {% for loc in campus_locations %}
-                            <button type="button" class="location-chip-btn" onclick="selectCampusLocation('{{ loc.id }}', '{{ loc.name|escapejs }}')">
-                                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0;"><path d="M3 21h18"></path><path d="M5 21V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16"></path><path d="M9 9h1"></path><path d="M14 9h1"></path><path d="M9 13h1"></path><path d="M14 13h1"></path><path d="M10 21v-4a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v4"></path></svg>
-                                {{ loc.name }}
-                            </button>
-                            {% endfor %}
-                        </div>
-                        {% endif %}
-
-                        <!-- Live Dispatch Target Preview Pill -->
-                        <div id="location-preview-box" class="location-preview-pill" style="display: none;">
-                            <span class="preview-tag" style="display: inline-flex; align-items: center; gap: 4px;">
-                                <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path><circle cx="12" cy="10" r="3"></circle></svg>
-                                DISPATCH TARGET
-                            </span>
-                            <span id="location-preview-text" class="preview-val"></span>
-                        </div>
-
-                        <input type="hidden" name="location" id="id_location" value="{{ form.location.value|default:'' }}">
-                        {% if form.location.errors %}<small class="field-error">{{ form.location.errors|striptags }}</small>{% endif %}
-                    </div>
-                </div>
-
-                <!-- CARD 2: Dynamic Diagnostic Questionnaire -->
-                <div class="form-step-card">
-                    <div class="form-step-header">
-                        <div class="form-step-number">2</div>
-                        <div>
-                            <h2 class="form-step-title">Diagnostic Details</h2>
-                            <p class="form-step-desc">Answer a few diagnostic questions to ensure fast assessment and routing.</p>
-                        </div>
-                    </div>
-
-                    {% for field in form %}
-                        {% if field.name not in 'title,description,category,urgency,location,attachment,campus_location,location_details' %}
-                        <div class="field dynamic-field-wrapper" 
-                             id="field-wrapper-{{ field.name }}" 
-                             data-key="{{ field.name }}"
-                             data-cond-type="{{ field.field.condition_type|default:'always' }}"
-                             data-cond-parent="{{ field.field.condition_field_key|default:'' }}"
-                             data-cond-op="{{ field.field.condition_operator|default:'equals' }}"
-                             data-cond-val="{{ field.field.condition_value|default:''|lower }}"
-                             {% if field.field.category_id %}data-category-id="{{ field.field.category_id }}"{% endif %}>
-                            
-                            <label for="{{ field.id_for_label }}">
-                                {{ field.label }}
-                                {% if field.field.required %}<span style="color:#b33e34;">*</span>{% endif %}
-                            </label>
-                            {{ field }}
-                            {% if field.help_text %}<small class="field-help">{{ field.help_text }}</small>{% endif %}
-                            {% if field.errors %}<small class="field-error">{{ field.errors|striptags }}</small>{% endif %}
-                        </div>
-                        {% endif %}
-                    {% endfor %}
-
-                    <!-- Dynamic "Other" Details Expander -->
-                    <div class="field dynamic-field-wrapper" id="other-details-box" style="display: none; background: #fffcf5; padding: 14px; border: 1px solid #f9e2aa; border-radius: 8px;">
-                        <label for="other_issue_details" style="color: #7a5a0d; font-weight: 700;">Describe other issue details</label>
-                        <textarea id="other_issue_details" name="other_issue_details" rows="3" placeholder="Please explain the details of the other problem..."></textarea>
-                    </div>
-                </div>
-
-                <!-- CARD 3: Description & Evidence -->
-                <div class="form-step-card">
-                    <div class="form-step-header">
-                        <div class="form-step-number">3</div>
-                        <div>
-                            <h2 class="form-step-title">Problem Description & Attachment</h2>
-                            <p class="form-step-desc">Provide detailed symptoms and attach screenshots or error logs if available.</p>
-                        </div>
-                    </div>
-
-                    {% if 'problem_description' not in form.fields %}
-                    <div class="field">
-                        <label for="{{ form.description.id_for_label }}">{{ form.description.label|default:"Detailed Problem Description" }} *</label>
-                        {{ form.description }}
-                        {% if form.description.errors %}<small class="field-error">{{ form.description.errors|striptags }}</small>{% endif %}
-                    </div>
-                    {% endif %}
-
-                    <div class="field">
-                        <label for="{{ form.attachment.id_for_label }}">{{ form.attachment.label|default:"Attachment (Optional screenshot or error photo)" }}</label>
-                        <div class="attachment-drop-box">
-                            <div style="display: flex; justify-content: center; margin-bottom: 6px;">
-                                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#64748b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                    <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"></path>
-                                </svg>
-                            </div>
-                            <span style="font-size: 13px; font-weight: 600; color: #334155;">Upload screenshot or photo</span>
-                            {{ form.attachment }}
-                            <small class="muted" style="display: block; margin-top: 6px; font-size: 11.5px; color: #64748b;">
-                                Allowed: JPG, JPEG, PNG, GIF. Maximum file size: {{ max_attachment_size_mb|default:5 }} MB.
-                            </small>
-                        </div>
-                        {% if form.attachment.errors %}<small class="field-error">{{ form.attachment.errors|striptags }}</small>{% endif %}
-                    </div>
-                </div>
-
-                <div class="form-actions" style="display: flex; justify-content: space-between; align-items: center; margin-top: 24px;">
-                    <a class="secondary-button" href="{% url 'tickets:my_tickets' %}" style="padding: 10px 20px;">Cancel</a>
-                    <button class="btn-submit-issue" type="submit">
-                        <span>Submit Issue Report</span>
-                        <span>&rarr;</span>
+                    <button type="submit" class="primary-button" id="submitTicketBtn" style="width:100%; justify-content:center; min-height:46px; font-size:14.5px;">
+                        {% icon 'send' 16 %}<span>Submit Ticket</span>
                     </button>
                 </div>
-            </form>
-        </section>
-    </main>
+            </div>
+        </aside>
+    </div>
+</form>
+{% endblock %}
 
-    <!-- Reactive Dynamic Condition Engine, File Upload Limits & Location Helpers -->
-    <script>
-        const fieldsSchema = {{ fields_schema_json|safe }};
+{% block extra_scripts %}
+<script>
+(function () {
+    var categoriesData = {{ categories_payload_json|safe }};
+    var locationsData = {{ locations_payload_json|safe }};
+    var preselectedCatId = "{{ preselected_category_id }}";
 
-        function selectCampusLocation(locId, locName) {
-            const sel = document.getElementById('id_campus_location');
-            if (sel) {
-                sel.value = locId;
-                updateLocationPreview();
-                const detailsInput = document.getElementById('id_location_details');
-                if (detailsInput) detailsInput.focus();
-            }
-        }
+    var state = {
+        category: null,
+        preset: null,
+        isOtherIssue: false,
+        block: null,
+        subLoc: null,
+        urgency: 'medium'
+    };
 
-        function updateLocationPreview() {
-            const sel = document.getElementById('id_campus_location');
-            const detailsInput = document.getElementById('id_location_details');
-            const previewBox = document.getElementById('location-preview-box');
-            const previewText = document.getElementById('location-preview-text');
-            const hiddenLoc = document.getElementById('id_location');
+    var catGrid = document.getElementById('categoryGrid');
+    var presetContainer = document.getElementById('presetContainer');
+    var blockGrid = document.getElementById('blockGrid');
+    var subLocContainer = document.getElementById('subLocContainer');
 
-            let blockName = '';
-            if (sel && sel.selectedIndex >= 0 && sel.options[sel.selectedIndex]) {
-                const optText = sel.options[sel.selectedIndex].text.trim();
-                if (sel.value && optText && !optText.startsWith('---')) {
-                    blockName = optText;
-                }
-            }
-            const details = detailsInput ? detailsInput.value.trim() : '';
-
-            if (blockName || details) {
-                let combined = '';
-                if (blockName && details) {
-                    combined = blockName + ' — ' + details;
-                    if (hiddenLoc) hiddenLoc.value = blockName + ' - ' + details;
-                } else if (blockName) {
-                    combined = blockName;
-                    if (hiddenLoc) hiddenLoc.value = blockName;
-                } else {
-                    combined = details;
-                    if (hiddenLoc) hiddenLoc.value = details;
-                }
-                if (previewText) previewText.textContent = combined;
-                if (previewBox) previewBox.style.display = 'flex';
-            } else {
-                if (previewBox) previewBox.style.display = 'none';
-                if (hiddenLoc) hiddenLoc.value = '';
-            }
-        }
-
-        document.addEventListener('DOMContentLoaded', function() {
-            const form = document.getElementById('ticket-report-form');
-            const categoryHiddenInput = document.getElementById('id_category');
-            const otherDetailsBox = document.getElementById('other-details-box');
-            const dynamicWrappers = document.querySelectorAll('.dynamic-field-wrapper[data-key]');
-
-            // Client-side instant file size validation
-            const fileInputs = form.querySelectorAll('input[type="file"]');
-            fileInputs.forEach(fileInput => {
-                fileInput.addEventListener('change', function() {
-                    if (this.files && this.files[0]) {
-                        const file = this.files[0];
-                        let maxMb = {{ max_attachment_size_mb|default:5 }};
-                        const parentWrapper = this.closest('.dynamic-field-wrapper');
-                        if (parentWrapper) {
-                            const key = parentWrapper.getAttribute('data-key');
-                            const schemaField = fieldsSchema.find(f => f.key === key);
-                            if (schemaField && schemaField.max_file_size_mb) {
-                                maxMb = schemaField.max_file_size_mb;
-                            }
-                        }
-                        const maxBytes = maxMb * 1024 * 1024;
-                        if (file.size > maxBytes) {
-                            alert(`File "${file.name}" (${(file.size / (1024 * 1024)).toFixed(1)} MB) exceeds the maximum allowed limit of ${maxMb} MB. Please select a smaller file.`);
-                            this.value = '';
-                        }
-                    }
-                });
+    function renderCategories() {
+        catGrid.innerHTML = '';
+        categoriesData.forEach(function (cat) {
+            var btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'choice-tile' + (state.category && state.category.id === cat.id ? ' selected' : '');
+            btn.innerHTML = '<strong>' + escapeHtml(cat.name) + '</strong><small>' + escapeHtml(cat.description || '') + '</small>';
+            btn.addEventListener('click', function () {
+                state.category = cat;
+                state.preset = null;
+                state.isOtherIssue = false;
+                document.getElementById('id_category').value = cat.id;
+                document.getElementById('id_issue_preset').value = '';
+                document.getElementById('id_title').value = '';
+                document.getElementById('otherTitleWrap').style.display = 'none';
+                renderCategories();
+                renderPresets();
+                updateSummary();
             });
-
-            function evaluateRules() {
-                const values = {};
-                let hasOther = false;
-
-                // Collect values from all form inputs
-                const allInputs = form.querySelectorAll('input, select, textarea');
-                allInputs.forEach(input => {
-                    const key = input.name;
-                    if (!key) return;
-
-                    if (input.type === 'radio') {
-                        if (input.checked) {
-                            values[key] = input.value;
-                            if (input.value && input.value.toLowerCase().includes('other')) hasOther = true;
-                        }
-                    } else if (input.type === 'checkbox') {
-                        if (!values[key]) values[key] = [];
-                        if (input.checked) {
-                            values[key].push(input.value);
-                            if (input.value && input.value.toLowerCase().includes('other')) hasOther = true;
-                        }
-                    } else if (input.tagName === 'SELECT') {
-                        if (input.options && input.selectedIndex >= 0) {
-                            const val = input.value;
-                            values[key] = val;
-                            const optText = input.options[input.selectedIndex] ? input.options[input.selectedIndex].text.toLowerCase() : '';
-                            if (optText.includes('other') || (val && val.toLowerCase().includes('other'))) hasOther = true;
-                        }
-                    } else if (input.type !== 'hidden') {
-                        values[key] = input.value;
-                        if (input.value && input.value.toLowerCase().includes('other')) hasOther = true;
-                    }
-                });
-
-                // Auto-sync category hidden input if facing_issue_in is selected
-                if (categoryHiddenInput && values['facing_issue_in']) {
-                    if (Array.isArray(values['facing_issue_in']) && values['facing_issue_in'].length > 0) {
-                        categoryHiddenInput.value = values['facing_issue_in'][0];
-                    } else if (typeof values['facing_issue_in'] === 'string') {
-                        categoryHiddenInput.value = values['facing_issue_in'];
-                    }
-                }
-
-                // Evaluate each dynamic question block's visibility
-                dynamicWrappers.forEach(block => {
-                    const condType = block.getAttribute('data-cond-type') || 'always';
-                    const parentKey = block.getAttribute('data-cond-parent');
-                    const condOp = block.getAttribute('data-cond-op') || 'equals';
-                    const targetVal = (block.getAttribute('data-cond-val') || '').toLowerCase().trim();
-
-                    // If condition is always or no parent key configured -> always show
-                    if (condType === 'always' || !parentKey || !parentKey.trim()) {
-                        block.style.display = 'block';
-                        return;
-                    }
-
-                    // Evaluate condition based on parent question's value
-                    const parentVal = values[parentKey];
-                    let isMatch = false;
-
-                    if (parentVal !== undefined && parentVal !== null && parentVal !== '') {
-                        if (Array.isArray(parentVal) && parentVal.length > 0) {
-                            if (condOp === 'equals') {
-                                isMatch = parentVal.some(pv => pv.toLowerCase().trim() === targetVal);
-                            } else if (condOp === 'not_equals') {
-                                isMatch = !parentVal.some(pv => pv.toLowerCase().trim() === targetVal);
-                            } else {
-                                isMatch = parentVal.some(pv => pv.toLowerCase().includes(targetVal));
-                            }
-                        } else if (typeof parentVal === 'string' && parentVal.trim() !== '') {
-                            const pLower = parentVal.toLowerCase().trim();
-                            if (condOp === 'equals') {
-                                isMatch = (pLower === targetVal);
-                            } else if (condOp === 'not_equals') {
-                                isMatch = (pLower !== targetVal);
-                            } else {
-                                isMatch = pLower.includes(targetVal);
-                            }
-                        }
-                    }
-
-                    if (condType === 'visible_if') {
-                        block.style.display = isMatch ? 'block' : 'none';
-                    } else if (condType === 'hidden_if') {
-                        block.style.display = isMatch ? 'none' : 'block';
-                    }
-                });
-
-                // Toggle "Other" details expander
-                if (otherDetailsBox) {
-                    otherDetailsBox.style.display = hasOther ? 'block' : 'none';
-                }
-
-                // Dynamic Problem Deflection for Wi-Fi / LAN and SEB Issues
-                const deflectionBox = document.getElementById('dynamic-solution-suggestion');
-                const deflectionTitle = document.getElementById('solution-suggestion-title');
-                const deflectionDesc = document.getElementById('solution-suggestion-desc');
-                const deflectionLink = document.getElementById('solution-suggestion-link');
-
-                if (deflectionBox && deflectionTitle && deflectionDesc && deflectionLink) {
-                    const issueCat = (Array.isArray(values['facing_issue_in']) ? values['facing_issue_in'].join(' ') : (values['facing_issue_in'] || '')).toLowerCase();
-                    const netType = (Array.isArray(values['network_problem_type']) ? values['network_problem_type'].join(' ') : (values['network_problem_type'] || '')).toLowerCase();
-                    const sebType = (Array.isArray(values['seb_problem_type']) ? values['seb_problem_type'].join(' ') : (values['seb_problem_type'] || '')).toLowerCase();
-                    const titleText = (values['title'] || '').toLowerCase();
-
-                    if (issueCat.includes('network') || netType.includes('wifi') || netType.includes('lan') || titleText.includes('wifi') || titleText.includes('lan') || titleText.includes('network') || titleText.includes('internet')) {
-                        deflectionTitle.textContent = "Wi-Fi & LAN Quick Check Available";
-                        deflectionDesc.textContent = "Before creating this ticket, verify if disabling randomized MAC address or renewing DHCP fixes your connection. 80% of campus connectivity problems are solved immediately.";
-                        deflectionLink.href = "{% url 'tickets:solutions' %}?category=WIFI_LAN";
-                        deflectionLink.textContent = "View Wi-Fi & LAN Solutions →";
-                        deflectionBox.style.display = 'block';
-                    } else if (issueCat.includes('seb') || sebType.length > 0 || titleText.includes('seb') || titleText.includes('exam') || titleText.includes('browser')) {
-                        deflectionTitle.textContent = "Safe Exam Browser (SEB) Quick Fix Available";
-                        deflectionDesc.textContent = "Taking an exam? Terminate background screen recorders, AnyDesk, or Discord to resolve red-screen lockdown errors instantly without waiting for a technician.";
-                        deflectionLink.href = "{% url 'tickets:solutions' %}?category=SEB";
-                        deflectionLink.textContent = "View SEB Solutions →";
-                        deflectionBox.style.display = 'block';
-                    } else {
-                        deflectionBox.style.display = 'none';
-                    }
-                }
-            }
-
-            form.addEventListener('change', evaluateRules);
-            form.addEventListener('input', evaluateRules);
-            evaluateRules();
-
-            const campusLocSelect = document.getElementById('id_campus_location');
-            const locationDetailsInput = document.getElementById('id_location_details');
-            if (campusLocSelect) campusLocSelect.addEventListener('change', updateLocationPreview);
-            if (locationDetailsInput) locationDetailsInput.addEventListener('input', updateLocationPreview);
-            updateLocationPreview();
+            catGrid.appendChild(btn);
         });
-    </script>
+    }
 
-    <script src="{% static 'js/mobile_nav.js' %}?v=4.0"></script>
-</body>
-</html>
+    function renderPresets() {
+        if (!state.category) {
+            presetContainer.innerHTML = '<div class="empty-hint">Select an Issue Category in Step 1 to view clickable issue options.</div>';
+            return;
+        }
+        var grid = document.createElement('div');
+        grid.className = 'preset-grid';
+
+        (state.category.presets || []).forEach(function (preset) {
+            var btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'preset-tile' + (state.preset && state.preset.id === preset.id ? ' selected' : '');
+            btn.innerHTML = '<strong><span>' + escapeHtml(preset.title) + '</span></strong>' +
+                (preset.description ? '<small>' + escapeHtml(preset.description) + '</small>' : '');
+            btn.addEventListener('click', function () {
+                state.preset = preset;
+                state.isOtherIssue = false;
+                document.getElementById('id_issue_preset').value = preset.id;
+                document.getElementById('id_title').value = preset.title;
+                document.getElementById('otherTitleWrap').style.display = 'none';
+                renderPresets();
+                updateSummary();
+            });
+            grid.appendChild(btn);
+        });
+
+        var otherBtn = document.createElement('button');
+        otherBtn.type = 'button';
+        otherBtn.className = 'preset-tile' + (state.isOtherIssue ? ' selected' : '');
+        otherBtn.innerHTML = '<strong><span>Other / Different Issue</span></strong><small>Specify a short custom issue title</small>';
+        otherBtn.addEventListener('click', function () {
+            state.preset = null;
+            state.isOtherIssue = true;
+            document.getElementById('id_issue_preset').value = '';
+            document.getElementById('id_title').value = '';
+            document.getElementById('otherTitleWrap').style.display = 'block';
+            document.getElementById('id_title').focus();
+            renderPresets();
+            updateSummary();
+        });
+        grid.appendChild(otherBtn);
+
+        presetContainer.innerHTML = '';
+        presetContainer.appendChild(grid);
+    }
+
+    function renderBlocks() {
+        blockGrid.innerHTML = '';
+        locationsData.forEach(function (blk) {
+            var btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'block-pill' + (state.block && state.block.id === blk.id ? ' selected' : '');
+            btn.textContent = blk.name;
+            btn.addEventListener('click', function () {
+                state.block = blk;
+                state.subLoc = null;
+                document.getElementById('id_campus_location').value = blk.id;
+                document.getElementById('id_sub_location').value = '';
+                document.getElementById('id_location').value = blk.name;
+                renderBlocks();
+                renderSubLocations();
+                updateSummary();
+            });
+            blockGrid.appendChild(btn);
+        });
+    }
+
+    function renderSubLocations() {
+        if (!state.block) {
+            subLocContainer.innerHTML = '<div class="empty-hint">Select a Campus Block above to choose a classroom, lab, or hall.</div>';
+            return;
+        }
+        var subs = state.block.sub_locations || [];
+        if (!subs.length) {
+            subLocContainer.innerHTML = '<div class="empty-hint">No sub-locations listed under ' + escapeHtml(state.block.name) + '. Use the optional room button below if needed.</div>';
+            return;
+        }
+        var classrooms = subs.filter(function (s) { return s.sub_type === 'classroom'; });
+        var others = subs.filter(function (s) { return s.sub_type !== 'classroom'; });
+
+        var box = document.createElement('div');
+        box.className = 'subloc-box';
+
+        function addGroup(title, list) {
+            if (!list.length) return;
+            var lbl = document.createElement('span');
+            lbl.className = 'subloc-group-label';
+            lbl.textContent = title;
+            box.appendChild(lbl);
+            var row = document.createElement('div');
+            row.className = 'subloc-grid';
+            row.style.marginBottom = '12px';
+            list.forEach(function (s) {
+                var chip = document.createElement('button');
+                chip.type = 'button';
+                chip.className = 'subloc-chip' + (state.subLoc && state.subLoc.id === s.id ? ' selected' : '');
+                chip.textContent = s.name;
+                chip.addEventListener('click', function () {
+                    state.subLoc = s;
+                    document.getElementById('id_sub_location').value = s.id;
+                    document.getElementById('id_location').value = state.block.name + ' - ' + s.name;
+                    renderSubLocations();
+                    updateSummary();
+                });
+                row.appendChild(chip);
+            });
+            box.appendChild(row);
+        }
+
+        addGroup(state.block.name + ' Classrooms', classrooms);
+        addGroup(state.block.name + ' Labs, Halls & Rooms', others);
+
+        subLocContainer.innerHTML = '';
+        subLocContainer.appendChild(box);
+    }
+
+    window.toggleOptionalNote = function () {
+        var wrap = document.getElementById('optionalNoteWrap');
+        wrap.style.display = (wrap.style.display === 'none') ? 'block' : 'none';
+    };
+
+    window.toggleOptionalRoomNote = function () {
+        var wrap = document.getElementById('optionalRoomWrap');
+        wrap.style.display = (wrap.style.display === 'none') ? 'block' : 'none';
+    };
+
+    function updateSummary() {
+        var catEl = document.getElementById('sumCategory');
+        var issEl = document.getElementById('sumIssue');
+        var locEl = document.getElementById('sumLocation');
+        var urgEl = document.getElementById('sumUrgency');
+
+        if (state.category) {
+            catEl.textContent = state.category.name;
+            catEl.classList.remove('empty');
+        } else {
+            catEl.textContent = 'Not selected';
+            catEl.classList.add('empty');
+        }
+
+        var customTitle = (document.getElementById('id_title').value || '').trim();
+        if (state.preset) {
+            issEl.textContent = state.preset.title;
+            issEl.classList.remove('empty');
+        } else if (customTitle) {
+            issEl.textContent = customTitle;
+            issEl.classList.remove('empty');
+        } else {
+            issEl.textContent = 'Not selected';
+            issEl.classList.add('empty');
+        }
+
+        var roomNote = (document.getElementById('id_location_details').value || '').trim();
+        if (state.block && state.subLoc) {
+            locEl.textContent = state.block.name + ' - ' + state.subLoc.name + (roomNote ? ' (' + roomNote + ')' : '');
+            locEl.classList.remove('empty');
+        } else if (state.block) {
+            locEl.textContent = state.block.name + (roomNote ? ' - ' + roomNote : '');
+            locEl.classList.remove('empty');
+        } else {
+            locEl.textContent = 'Not selected';
+            locEl.classList.add('empty');
+        }
+
+        if (urgEl) {
+            urgEl.textContent = 'Auto (By Impact)';
+        }
+    }
+
+    function escapeHtml(str) {
+        return String(str || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+
+    document.getElementById('id_title').addEventListener('input', updateSummary);
+    document.getElementById('id_location_details').addEventListener('input', updateSummary);
+
+    document.getElementById('glpiTicketForm').addEventListener('submit', function (e) {
+        var warn = document.getElementById('validationWarning');
+        var customTitle = (document.getElementById('id_title').value || '').trim();
+        if (!state.category) {
+            e.preventDefault();
+            warn.textContent = 'Please select an Issue Category in Step 1.';
+            warn.style.display = 'block';
+            return;
+        }
+        if (!state.preset && !customTitle) {
+            e.preventDefault();
+            warn.textContent = 'Please tap a Specific Problem in Step 2 (or choose Other).';
+            warn.style.display = 'block';
+            return;
+        }
+        if (!state.block) {
+            e.preventDefault();
+            warn.textContent = 'Please select a Campus Block and Room in Step 3.';
+            warn.style.display = 'block';
+            return;
+        }
+        warn.style.display = 'none';
+        var btn = document.getElementById('submitTicketBtn');
+        btn.disabled = true;
+        btn.textContent = 'Submitting...';
+    });
+
+    // Initialize UI (auto-select Tech Park if present? Keep clean user pick, preselect category if URL param passed)
+    if (preselectedCatId) {
+        var match = categoriesData.find(function (c) { return String(c.id) === String(preselectedCatId); });
+        if (match) {
+            state.category = match;
+            document.getElementById('id_category').value = match.id;
+        }
+    }
+    renderCategories();
+    renderPresets();
+    renderBlocks();
+    renderSubLocations();
+    updateSummary();
+})();
+</script>
+{% endblock %}

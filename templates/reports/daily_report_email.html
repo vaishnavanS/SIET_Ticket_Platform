@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>{{ period_title }} - {{ site_name }}</title>
+</head>
+<body style="margin:0; padding:0; background-color:#f4f8f3; font-family:Arial, Helvetica, sans-serif; color:#173b1c;">
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#f4f8f3; padding:24px 12px;">
+  <tr>
+    <td align="center">
+      <table role="presentation" width="640" cellspacing="0" cellpadding="0" style="max-width:640px; width:100%; background:#ffffff; border-radius:12px; overflow:hidden; border:1px solid #d7e7d5;">
+        <!-- Header -->
+        <tr>
+          <td style="background:#063b0c; padding:24px 28px; color:#ffffff;">
+            <p style="margin:0 0 6px; font-size:11px; letter-spacing:1.4px; text-transform:uppercase; color:#a7e3ad; font-weight:bold;">
+              SRI SHAKTHI INSTITUTE OF ENGINEERING AND TECHNOLOGY
+            </p>
+            <h1 style="margin:0 0 6px; font-size:22px; line-height:1.25; color:#ffffff;">
+              {{ period_title }}
+            </h1>
+            <p style="margin:0; font-size:13px; color:#d9f2db;">
+              Report Date: <strong>{{ report_date|date:"l, d M Y" }}</strong> &nbsp;|&nbsp; Generated: {{ generated_at|date:"d M Y, h:i A" }}
+            </p>
+          </td>
+        </tr>
+
+        <!-- Executive Summary Intro -->
+        <tr>
+          <td style="padding:22px 28px 10px;">
+            <p style="margin:0; font-size:14px; line-height:1.55; color:#2b4a30;">
+              Respected Sir/Madam,<br>
+              Here is the executive IT Helpdesk analytics summary for <strong>{{ report_date|date:"d M Y" }}</strong> along with current campus backlog and issues pending beyond 48 hours.
+            </p>
+          </td>
+        </tr>
+
+        <!-- KPI Summary Grid -->
+        <tr>
+          <td style="padding:12px 28px 8px;">
+            <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
+              <tr>
+                <td width="50%" style="padding:6px 6px 6px 0;">
+                  <div style="background:#f5faf3; border:1px solid #d7e7d5; border-left:4px solid #063b0c; border-radius:8px; padding:14px 16px;">
+                    <div style="font-size:11px; font-weight:bold; text-transform:uppercase; color:#5d7a62;">Total Tickets Raised</div>
+                    <div style="font-size:28px; font-weight:bold; color:#063b0c; margin:4px 0 2px;">{{ total_raised }}</div>
+                    <div style="font-size:11.5px; color:#5d7a62;">On {{ report_date|date:"d M Y" }}</div>
+                  </div>
+                </td>
+                <td width="50%" style="padding:6px 0 6px 6px;">
+                  <div style="background:#f0faf0; border:1px solid #cce5ca; border-left:4px solid #2f7c38; border-radius:8px; padding:14px 16px;">
+                    <div style="font-size:11px; font-weight:bold; text-transform:uppercase; color:#2b6b33;">Tickets Resolved</div>
+                    <div style="font-size:28px; font-weight:bold; color:#1b5e20; margin:4px 0 2px;">{{ tickets_resolved }}</div>
+                    <div style="font-size:11.5px; color:#5d7a62;">{{ tickets_closed_confirmed }} confirmed closed on day</div>
+                  </div>
+                </td>
+              </tr>
+              <tr>
+                <td width="50%" style="padding:6px 6px 6px 0;">
+                  <div style="background:#f2f7fd; border:1px solid #ccdff5; border-left:4px solid #0b5cab; border-radius:8px; padding:14px 16px;">
+                    <div style="font-size:11px; font-weight:bold; text-transform:uppercase; color:#0b4a8f;">Tickets Need To Be Solved</div>
+                    <div style="font-size:28px; font-weight:bold; color:#0b4a8f; margin:4px 0 2px;">{{ tickets_need_to_be_solved }}</div>
+                    <div style="font-size:11.5px; color:#5d7a62;">Currently Open or In Progress</div>
+                  </div>
+                </td>
+                <td width="50%" style="padding:6px 0 6px 6px;">
+                  <div style="background:#fffaf0; border:1px solid #f2dfb3; border-left:4px solid #d98a0b; border-radius:8px; padding:14px 16px;">
+                    <div style="font-size:11px; font-weight:bold; text-transform:uppercase; color:#8a5300;">Awaiting User Confirmation</div>
+                    <div style="font-size:28px; font-weight:bold; color:#8a5300; margin:4px 0 2px;">{{ awaiting_user_confirmation }}</div>
+                    <div style="font-size:11.5px; color:#5d7a62;">Resolved by technician, pending sign-off</div>
+                  </div>
+                </td>
+              </tr>
+            </table>
+          </td>
+        </tr>
+
+        <!-- 48+ Hours Escalation Highlight -->
+        <tr>
+          <td style="padding:8px 28px 14px;">
+            <div style="background:{% if overdue_48h_count > 0 %}#fdf2f1{% else %}#f4faf3{% endif %}; border:1px solid {% if overdue_48h_count > 0 %}#f5c6c2{% else %}#cce5ca{% endif %}; border-left:4px solid {% if overdue_48h_count > 0 %}#b3261e{% else %}#2f7c38{% endif %}; border-radius:8px; padding:14px 18px;">
+              <div style="font-size:12px; font-weight:bold; text-transform:uppercase; color:{% if overdue_48h_count > 0 %}#9c2a22{% else %}#1d6b2a{% endif %};">
+                Tickets Remaining Unsolved More Than 48 Hours
+              </div>
+              <div style="font-size:26px; font-weight:bold; color:{% if overdue_48h_count > 0 %}#b3261e{% else %}#1d6b2a{% endif %}; margin:4px 0;">
+                {{ overdue_48h_count }}
+              </div>
+              <div style="font-size:12.5px; color:#495d4c;">
+                {% if overdue_48h_count > 0 %}
+                  Immediate attention recommended for the unresolved issues listed below.
+                {% else %}
+                  All active campus issues are within the 48-hour threshold.
+                {% endif %}
+              </div>
+            </div>
+          </td>
+        </tr>
+
+        <!-- Overdue > 48h Table -->
+        {% if overdue_48h_tickets %}
+        <tr>
+          <td style="padding:4px 28px 18px;">
+            <h2 style="margin:0 0 10px; font-size:15px; color:#9c2a22;">Unsolved Beyond 48 Hours (Escalation List)</h2>
+            <table role="presentation" width="100%" cellspacing="0" cellpadding="8" style="border-collapse:collapse; font-size:12.5px; border:1px solid #e6d3d1;">
+              <thead>
+                <tr style="background:#faecea; color:#7f1d1d; text-align:left;">
+                  <th style="border-bottom:1px solid #e6d3d1;">Ticket</th>
+                  <th style="border-bottom:1px solid #e6d3d1;">Category &amp; Location</th>
+                  <th style="border-bottom:1px solid #e6d3d1;">Status</th>
+                  <th style="border-bottom:1px solid #e6d3d1; text-align:right;">Age</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for item in overdue_48h_tickets %}
+                <tr>
+                  <td style="border-bottom:1px solid #f2e5e4;">
+                    <strong>#{{ item.ticket_number }}</strong><br>
+                    <span style="color:#364f3b;">{{ item.title|truncatechars:42 }}</span>
+                  </td>
+                  <td style="border-bottom:1px solid #f2e5e4;">
+                    <strong>{{ item.category }}</strong><br>
+                    <span style="color:#5d7a62;">{{ item.location }}</span>
+                  </td>
+                  <td style="border-bottom:1px solid #f2e5e4;">
+                    {{ item.status }}<br>
+                    <span style="color:#5d7a62; font-size:11.5px;">{{ item.urgency }}</span>
+                  </td>
+                  <td style="border-bottom:1px solid #f2e5e4; text-align:right; font-weight:bold; color:#b3261e;">
+                    {{ item.hours_open }} hrs
+                  </td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </td>
+        </tr>
+        {% endif %}
+
+        <!-- Category Breakdown -->
+        {% if category_breakdown %}
+        <tr>
+          <td style="padding:4px 28px 18px;">
+            <h2 style="margin:0 0 10px; font-size:15px; color:#063b0c;">Issues Raised by Category ({{ report_date|date:"d M Y" }})</h2>
+            <table role="presentation" width="100%" cellspacing="0" cellpadding="8" style="border-collapse:collapse; font-size:13px; border:1px solid #dcebda;">
+              <thead>
+                <tr style="background:#eef7ed; color:#063b0c; text-align:left;">
+                  <th style="border-bottom:1px solid #dcebda;">Issue Category</th>
+                  <th style="border-bottom:1px solid #dcebda; text-align:right;">Tickets Raised</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for row in category_breakdown %}
+                <tr>
+                  <td style="border-bottom:1px solid #eef4ec;">{{ row.category__name|default:"General" }}</td>
+                  <td style="border-bottom:1px solid #eef4ec; text-align:right; font-weight:bold;">{{ row.total }}</td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </td>
+        </tr>
+        {% endif %}
+
+        <!-- Footer CTA -->
+        <tr>
+          <td style="padding:8px 28px 24px; text-align:center;">
+            <a href="{{ portal_url }}" style="display:inline-block; background:#063b0c; color:#ffffff; text-decoration:none; font-weight:bold; font-size:13.5px; padding:11px 24px; border-radius:8px;">
+              Open SIET Helpdesk Admin Dashboard
+            </a>
+          </td>
+        </tr>
+        <tr>
+          <td style="background:#f5faf3; padding:16px 28px; border-top:1px solid #dcebda; text-align:center; font-size:11.5px; color:#5d7a62;">
+            Automated Executive Report &middot; {{ site_name }} &middot; Sri Shakthi Institute of Engineering and Technology
+          </td>
+        </tr>
+      </table>
+    </td>
+  </tr>
+</table>
+</body>
+</html>

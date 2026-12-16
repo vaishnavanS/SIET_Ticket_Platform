@@ -12,7 +12,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Form Studio - Report an Issue | SIET Helpdesk</title>
-    <link rel="stylesheet" href="{% static 'css/role_dashboard.css' %}?v=4.0">
+    <link rel="stylesheet" href="{% static 'css/role_dashboard.css' %}?v=7.1">
+    <link rel="stylesheet" href="{% static 'css/ui.css' %}?v=3.4">
     <style>
         .core-fields-stack {
             display: flex;
@@ -166,7 +167,7 @@
             align-items: center;
             justify-content: center;
             font-size: 13px;
-            font-weight: 800;
+            font-weight: 700;
             flex-shrink: 0;
         }
         .preview-step-title {
@@ -211,72 +212,37 @@
             border-color: #15803d;
             color: #ffffff;
         }
+        .form-studio-layout { display:grid; grid-template-columns:minmax(0,1fr); gap:22px; }
+        .question-editor-panel { padding:26px 30px; border:1px solid #dce8df; border-radius:14px; box-shadow:0 8px 24px rgba(15,60,28,.06); }
+        .question-editor-heading { display:flex; justify-content:space-between; align-items:flex-start; gap:16px; margin-bottom:22px; padding-bottom:18px; border-bottom:1px solid #e8efe9; }
+        .question-editor-heading h2 { margin:0 0 5px; color:#123d18; font-size:19px; }
+        .question-editor-heading p { margin:0; color:#718078; font-size:13px; line-height:1.5; }
+        .question-editor-badge { border:1px solid #d7ecdc; border-radius:999px; background:#f0fdf4; padding:7px 11px; color:#166534; font-size:11px; font-weight: 700; white-space:nowrap; }
+        .question-basic-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:0 22px; }
+        .question-basic-grid .field { min-width:0; }
+        .question-basic-grid #options-container,.question-basic-grid #max-file-size-container,.question-basic-grid .field:last-child { grid-column:1 / -1; }
+        #question-form input:not([type="checkbox"]),#question-form select,#question-form textarea { box-sizing:border-box; width:100%; }
+        #question-form textarea { min-height:105px; resize:vertical; }
+        .condition-editor { margin:4px 0 18px; padding:18px 20px; border:1px solid #dce9df; border-radius:10px; background:#f8fbf8; }
+        .condition-editor-title { margin:0 0 14px; color:#1b5e20; font-size:13px; font-weight: 700; }
+        .condition-editor-main { display:grid; grid-template-columns:minmax(220px,.7fr) minmax(0,1.3fr); gap:16px; align-items:start; }
+        #condition-fields-wrap { grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; padding:0; border:0; }
+        #condition-fields-wrap > div:last-child { grid-column:1 / -1; }
+        .question-flags { display:flex; flex-wrap:wrap; gap:18px; margin:18px 0 20px; padding:14px 16px; border:1px solid #e6ede8; border-radius:9px; background:#fbfdfb; }
+        .question-flags label { display:flex; align-items:center; gap:8px; color:#315b37; font-size:13px; font-weight:600; cursor:pointer; }
+        .question-submit-row { display:flex; justify-content:flex-end; padding-top:16px; border-top:1px solid #edf1ee; }
+        .question-submit-row .primary-button { min-width:190px; }
+        @media (max-width: 700px) {
+            .question-editor-panel { padding:20px 17px; }
+            .question-basic-grid,.condition-editor-main,#condition-fields-wrap { grid-template-columns:1fr; }
+            .question-basic-grid #options-container,.question-basic-grid #max-file-size-container,.question-basic-grid .field:last-child,#condition-fields-wrap > div:last-child { grid-column:auto; }
+            .question-editor-heading { flex-direction:column; }
+            .question-submit-row .primary-button { width:100%; }
+        }
     </style>
 </head>
 <body>
-    <header class="topbar">
-        <div class="topbar-left">
-            <button id="hamburgerBtn" class="hamburger-btn" type="button" aria-label="Open Menu">
-                <span></span>
-                <span></span>
-                <span></span>
-            </button>
-            <strong>SIET Helpdesk</strong>
-        </div>
-        <nav class="admin-nav">
-            <a href="{% url 'accounts:admin_dashboard' %}">Overview</a>
-            <div class="dropdown">
-                <button class="dropdown-btn active" type="button">Administration ▾</button>
-                <div class="dropdown-menu">
-                    <a href="{% url 'accounts:admin_users' %}">Users</a>
-                    <a href="{% url 'accounts:admin_groups' %}">Technician groups</a>
-                    <a href="{% url 'tickets:admin_locations' %}">Campus Locations</a>
-                    <a class="active" href="{% url 'tickets:form_builder' %}">Forms & Dynamic Studio</a>
-                    <a href="{% url 'tickets:admin_solutions' %}">Solutions & Quick Fixes</a>
-                    <a href="{% url 'accounts:admin_email_settings' %}">Email & SMTP Settings</a>
-                </div>
-            </div>
-            <a href="{% url 'tickets:catalog_manager' %}">Service Catalog</a>
-            <a href="{% url 'accounts:admin_tickets' %}">Issue Reports</a>
-            {% include 'includes/notification_bell.html' %}
-            <div class="user-profile-menu">
-                <button type="button" class="user-avatar-btn" id="userAvatarBtn" onclick="toggleProfileDropdown(event)" aria-label="User profile">
-                    <span class="avatar-circle">{{ request.user.profile.get_initials }}</span>
-                    <span class="user-dropdown-arrow">▾</span>
-                </button>
-                <div class="profile-dropdown-card" id="profileDropdownCard">
-                    <a href="{% url 'accounts:profile' %}" class="dropdown-item">Profile</a>
-                    <div class="dropdown-divider"></div>
-                    <a href="{% url 'accounts:logout' %}" class="dropdown-item">Log out</a>
-                </div>
-            </div>
-        </nav>
-    </header>
-
-    <!-- Mobile Sidebar Drawer -->
-    <div id="sidebarBackdrop" class="sidebar-backdrop"></div>
-    <aside id="mobileSidebar" class="mobile-sidebar">
-        <div class="sidebar-header">
-            <button id="sidebarCloseBtn" class="sidebar-close-btn" type="button" aria-label="Close Menu">✕</button>
-            <div class="sidebar-brand">
-                <strong>SIET Helpdesk</strong>
-            </div>
-        </div>
-        <nav class="sidebar-nav">
-            <a href="{% url 'accounts:admin_dashboard' %}" class="sidebar-link">Overview</a>
-            <a href="{% url 'accounts:admin_users' %}" class="sidebar-link">Users</a>
-            <a href="{% url 'accounts:admin_groups' %}" class="sidebar-link">Technician Groups</a>
-            <a href="{% url 'tickets:admin_locations' %}" class="sidebar-link">Campus Locations</a>
-            <a href="{% url 'tickets:form_builder' %}" class="sidebar-link active">Forms & Dynamic Studio</a>
-            <a href="{% url 'tickets:admin_solutions' %}" class="sidebar-link">Solutions & Quick Fixes</a>
-            <a href="{% url 'accounts:admin_email_settings' %}" class="sidebar-link">Email & SMTP Settings</a>
-            <a href="{% url 'tickets:catalog_manager' %}" class="sidebar-link">Service Catalog</a>
-            <a href="{% url 'accounts:admin_tickets' %}" class="sidebar-link">Issue Reports</a>
-            {% include 'includes/sidebar_notifications.html' %}
-            <a href="{% url 'accounts:profile' %}" class="sidebar-link">My Profile</a>
-            <a href="{% url 'accounts:logout' %}" class="sidebar-link logout">Logout</a>
-        </nav>
-    </aside>
+    {% include 'includes/app_nav.html' %}
 
 
     <main class="page-shell">
@@ -294,21 +260,26 @@
                 <h1>Report an Issue - Dynamic Form Studio</h1>
                 <p>Visually build dynamic question flows and configure GLPI-style "Visible If..." conditional branching logic.</p>
             </div>
-            <div style="display: flex; gap: 10px;">
+            <div style="display: flex; gap: 10px; flex-wrap:wrap;">
+                <a class="secondary-button" href="{% url 'accounts:admin_categories' %}" style="text-decoration:none;">Category Routing</a>
                 <button type="button" class="btn-preview" id="open-preview-btn">Live Test Preview</button>
             </div>
         </div>
 
-        <div class="management-grid">
+        <div class="form-studio-layout">
                 <!-- Add Question Form Panel -->
-                <div class="panel form-panel">
-                    <div class="panel-heading">
-                        <h2>Add Question / Rule</h2>
+                <div class="panel question-editor-panel">
+                    <div class="question-editor-heading">
+                        <div>
+                            <h2>Add Question / Rule</h2>
+                            <p>Configure a field, its answer choices, and optional visibility conditions for the issue form.</p>
+                        </div>
+                        <span class="question-editor-badge">FORM FIELD EDITOR</span>
                     </div>
                     <form method="post" id="question-form">
                         {% csrf_token %}
                         <input type="hidden" name="action" value="save_field">
-                        
+                        <div class="question-basic-grid">
                         <div class="field">
                             <label for="id_label">Question Title / Label *</label>
                             {{ form.label }}
@@ -347,16 +318,18 @@
                             <label for="id_help_text">Helper Description (Optional)</label>
                             {{ form.help_text }}
                         </div>
+                        </div>
 
 
                         <!-- Conditional Logic Settings Inside Form Panel -->
-                        <div class="field" style="background: #f7faf7; padding: 14px; border-radius: 6px; border: 1px solid #dcebda;">
-                            <label style="color: #1b5e20; margin-bottom: 8px; font-weight: 600;">Visibility &amp; Conditional Rule</label>
-                            <div style="margin-bottom: 10px;">
-                                <label style="font-weight: normal; font-size: 13px; margin-bottom: 4px; display: block;">When to show this question</label>
+                        <div class="condition-editor">
+                            <p class="condition-editor-title">Visibility &amp; Conditional Rule</p>
+                            <div class="condition-editor-main">
+                            <div class="field">
+                                <label for="id_condition_type">When should this question appear?</label>
                                 {{ form.condition_type }}
                             </div>
-                            <div id="condition-fields-wrap" style="display: none; flex-direction: column; gap: 10px; padding-top: 10px; border-top: 1px dashed #dcebda;">
+                            <div id="condition-fields-wrap" style="display: none;">
                                 <div>
                                     <label style="font-weight: normal; font-size: 12px; margin-bottom: 3px; display: block;">Triggered by Question</label>
                                     <select id="condition-parent-selector" style="width: 100%; padding: 8px 10px; border: 1px solid #c9dec7; border-radius: 4px; font-size: 13px; background: #fff;">
@@ -380,19 +353,22 @@
                                     <small class="field-help" id="condition-value-hint">Select the answer that makes this question appear.</small>
                                 </div>
                             </div>
+                            </div>
                         </div>
 
 
-                        <div style="display: flex; gap: 16px; margin: 16px 0;">
-                            <label style="display: flex; align-items: center; gap: 6px; font-weight: normal; cursor: pointer;">
+                        <div class="question-flags">
+                            <label>
                                 {{ form.required }} Required Question
                             </label>
-                            <label style="display: flex; align-items: center; gap: 6px; font-weight: normal; cursor: pointer;">
+                            <label>
                                 {{ form.is_active }} Active
                             </label>
                         </div>
 
-                        <button class="primary-button full-width" type="submit">+ Save Question Block</button>
+                        <div class="question-submit-row">
+                            <button class="primary-button" type="submit">Save Question</button>
+                        </div>
                     </form>
                 </div>
 
@@ -1142,7 +1118,7 @@
             function updateConditionWrap() {
                 if (!conditionTypeSelect || !conditionWrap) return;
                 if (conditionTypeSelect.value === 'visible_if' || conditionTypeSelect.value === 'hidden_if') {
-                    conditionWrap.style.display = 'flex';
+                    conditionWrap.style.display = 'grid';
                 } else {
                     conditionWrap.style.display = 'none';
                 }
@@ -1287,7 +1263,7 @@
                                 <strong style="font-size: 13px; color: #0f172a;">Campus Block &amp; Room Details</strong>
                                 <span style="font-size: 11.5px; color: #64748b; display: block;">Configured with ${currentCampusLocations.length} active campus block(s)</span>
                             </div>
-                            <span style="font-size: 10px; font-weight: 800; background: #e0f2fe; color: #0369a1; padding: 2px 7px; border-radius: 4px; letter-spacing: 0.5px;">AUTO ROUTING</span>
+                            <span style="font-size: 10px; font-weight: 700; background: #e0f2fe; color: #0369a1; padding: 2px 7px; border-radius: 4px; letter-spacing: 0.5px;">AUTO ROUTING</span>
                         </div>
 
                         <div style="display:grid; grid-template-columns: 1fr 1fr; gap:12px;">
@@ -1564,8 +1540,6 @@
             }
         });
     </script>
-    <script src="{% static 'js/mobile_nav.js' %}?v=4.0"></script>
+    <script src="{% static 'js/mobile_nav.js' %}?v=4.1"></script>
 </body>
 </html>
-
-

@@ -1,0 +1,216 @@
+{% extends 'base_app.html' %}
+{% block title %}Venue Booking{% endblock %}
+
+{% block extra_head %}
+<style>
+    .venue-toolbar {
+        display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between;
+        gap: 14px; margin-bottom: 20px; background: #fff; border: 1px solid var(--siet-border);
+        border-radius: 12px; padding: 16px 18px;
+    }
+    .venue-date-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; }
+    .venue-date-form .field { margin: 0; min-width: 190px; }
+    .venue-layout { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(300px, 1fr); gap: 20px; align-items: start; }
+    .venue-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 14px; }
+    .venue-card {
+        background: #fff; border: 1.5px solid var(--siet-border); border-radius: 12px;
+        padding: 15px 16px; display: flex; flex-direction: column; gap: 10px;
+        transition: border-color .15s ease, box-shadow .15s ease;
+    }
+    .venue-card.is-booked { border-color: #f3c4c0; background: #fffdfd; }
+    .venue-card:hover { box-shadow: 0 6px 18px rgba(6, 59, 12, .08); }
+    .venue-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .venue-code {
+        display: inline-flex; align-items: center; gap: 7px; font-size: 17px; font-weight: 700; color: var(--siet-green-900);
+    }
+    .venue-floor { font-size: 12px; color: var(--siet-muted); font-weight: 600; }
+    .slot-list { display: flex; flex-direction: column; gap: 8px; }
+    .slot-item {
+        background: #fdf3f2; border: 1px solid #f6d4d1; border-radius: 8px; padding: 10px 11px;
+        font-size: 12.5px; color: #5b221e; display: flex; flex-direction: column; gap: 4px;
+    }
+    .slot-time { font-weight: 700; color: #8c2019; display: inline-flex; align-items: center; gap: 5px; }
+    .slot-person { font-weight: 700; color: #173b1c; }
+    .slot-meta { color: #5d7a62; font-size: 11.5px; }
+    .slot-purpose { color: #364f3b; line-height: 1.4; }
+    .venue-free-box {
+        background: #f4faf3; border: 1px dashed #c1dec0; border-radius: 8px; padding: 12px;
+        font-size: 12.5px; color: var(--siet-green-700); display: flex; align-items: center; gap: 8px;
+    }
+    .venue-card-foot { margin-top: auto; display: flex; justify-content: flex-end; }
+    .quick-select-btn {
+        background: #eef7ed; color: var(--siet-green-900); border: 1px solid #c5e0c2; border-radius: 7px;
+        padding: 6px 11px; font-size: 12.5px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 5px;
+    }
+    .quick-select-btn:hover { background: var(--siet-green-900); color: #fff; border-color: var(--siet-green-900); }
+    .booking-sticky { position: sticky; top: 74px; }
+    .booking-form-card .field { margin-bottom: 14px; }
+    @media (max-width: 980px) {
+        .venue-layout { grid-template-columns: 1fr; }
+        .booking-sticky { position: static; }
+    }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="page-heading">
+    <div>
+        <p class="eyebrow">STAFF FACILITY RESERVATIONS</p>
+        <h1>Classroom &amp; Venue Booking</h1>
+        <p>Reserve halls 1A through 3C for lectures, reviews, and department sessions. Exclusively for @siet.ac.in staff.</p>
+    </div>
+    <div style="display:flex; gap:10px; flex-wrap:wrap;">
+        <a href="{% url 'bookings:my_bookings' %}" class="secondary-button">{% icon 'calendar' 15 %}<span>My Bookings</span></a>
+    </div>
+</div>
+
+<section class="kpi-grid">
+    <div class="kpi-card">
+        <span>Total Venues</span>
+        <strong>{{ total_venues }}</strong>
+        <small>Halls 1A - 3C</small>
+    </div>
+    <div class="kpi-card">
+        <span>Fully Open</span>
+        <strong>{{ available_venues_count }}</strong>
+        <small>On {{ selected_date|date:"M d, Y" }}</small>
+    </div>
+    <div class="kpi-card warn">
+        <span>Has Bookings</span>
+        <strong>{{ booked_venues_count }}</strong>
+        <small>{{ day_bookings|length }} slot(s) reserved</small>
+    </div>
+</section>
+
+<div class="venue-toolbar">
+    <form method="get" action="{% url 'bookings:index' %}" class="venue-date-form">
+        <div class="field">
+            <label for="id_filter_date">Check Availability For Date</label>
+            <input type="date" id="id_filter_date" name="date" value="{{ selected_date|date:'Y-m-d' }}">
+        </div>
+        <button type="submit" class="primary-button">{% icon 'search' 15 %}<span>Check Date</span></button>
+        {% if selected_date != today %}
+        <a href="{% url 'bookings:index' %}" class="secondary-button">Today</a>
+        {% endif %}
+    </form>
+    <div style="font-size:13px; color:var(--siet-muted); font-weight:600;">
+        Showing schedule for <strong style="color:var(--siet-text);">{{ selected_date|date:"l, M d, Y" }}</strong>
+    </div>
+</div>
+
+<div class="venue-layout">
+    <div>
+        <div class="venue-grid">
+            {% for card in venue_cards %}
+            <article class="venue-card {% if card.is_booked %}is-booked{% endif %}">
+                <div class="venue-card-head">
+                    <div>
+                        <span class="venue-code">{% icon 'building' 16 %}<span>{{ card.venue.code }}</span></span>
+                        <div class="venue-floor">{{ card.venue.name }} &middot; {{ card.venue.floor }}</div>
+                    </div>
+                    {% if card.is_booked %}
+                    <span class="pill pill-booked">Already Booked</span>
+                    {% else %}
+                    <span class="pill pill-free">Available</span>
+                    {% endif %}
+                </div>
+
+                {% if card.bookings %}
+                <div class="slot-list">
+                    {% for b in card.bookings %}
+                    <div class="slot-item">
+                        <span class="slot-time">{% icon 'clock' 13 %}<span>{{ b.start_time|time:"h:i A" }} - {{ b.end_time|time:"h:i A" }}</span></span>
+                        <span class="slot-person">{{ b.booked_by.get_full_name|default:b.booked_by.username }}</span>
+                        <span class="slot-meta">
+                            {{ b.booked_by.email|default:b.booked_by.username }}{% if b.booked_by.profile.department %} &middot; {{ b.booked_by.profile.department }}{% endif %}
+                        </span>
+                        <span class="slot-purpose"><strong>Purpose:</strong> {{ b.purpose }}</span>
+                    </div>
+                    {% endfor %}
+                </div>
+                {% else %}
+                <div class="venue-free-box">
+                    {% icon 'check-circle' 15 %}
+                    <span>No reservations yet on this date.</span>
+                </div>
+                {% endif %}
+
+                <div class="venue-card-foot">
+                    <button type="button" class="quick-select-btn" onclick="selectVenueForBooking('{{ card.venue.pk }}')">
+                        {% icon 'plus' 13 %}<span>Book {{ card.venue.code }}</span>
+                    </button>
+                </div>
+            </article>
+            {% endfor %}
+        </div>
+    </div>
+
+    <aside class="booking-sticky">
+        <section class="card-block booking-form-card">
+            <div style="margin-bottom:16px; border-bottom:1px solid #eef4ec; padding-bottom:12px;">
+                <h2 style="margin:0 0 4px; font-size:18px; color:var(--siet-green-900);">Reserve a Venue</h2>
+                <p style="margin:0; font-size:13px; color:var(--siet-muted);">Overlapping time slots on the same classroom are automatically prevented.</p>
+            </div>
+
+            <form method="post" action="{% url 'bookings:index' %}?date={{ selected_date|date:'Y-m-d' }}" id="venueBookingForm">
+                {% csrf_token %}
+                {% if form.non_field_errors %}
+                <div class="alert alert-error" style="margin-bottom:14px;">{{ form.non_field_errors|striptags }}</div>
+                {% endif %}
+
+                <div class="field">
+                    <label for="{{ form.venue.id_for_label }}">Classroom / Hall *</label>
+                    {{ form.venue }}
+                    {% if form.venue.errors %}<span class="field-error">{{ form.venue.errors|striptags }}</span>{% endif %}
+                </div>
+
+                <div class="field">
+                    <label for="{{ form.booking_date.id_for_label }}">Booking Date *</label>
+                    {{ form.booking_date }}
+                    {% if form.booking_date.errors %}<span class="field-error">{{ form.booking_date.errors|striptags }}</span>{% endif %}
+                </div>
+
+                <div class="form-row" style="margin-bottom:14px;">
+                    <div class="field">
+                        <label for="{{ form.start_time.id_for_label }}">Start Time *</label>
+                        {{ form.start_time }}
+                        {% if form.start_time.errors %}<span class="field-error">{{ form.start_time.errors|striptags }}</span>{% endif %}
+                    </div>
+                    <div class="field">
+                        <label for="{{ form.end_time.id_for_label }}">End Time *</label>
+                        {{ form.end_time }}
+                        {% if form.end_time.errors %}<span class="field-error">{{ form.end_time.errors|striptags }}</span>{% endif %}
+                    </div>
+                </div>
+
+                <div class="field">
+                    <label for="{{ form.purpose.id_for_label }}">Purpose of Booking *</label>
+                    {{ form.purpose }}
+                    <span class="help">Visible to staff viewing this classroom's schedule.</span>
+                    {% if form.purpose.errors %}<span class="field-error">{{ form.purpose.errors|striptags }}</span>{% endif %}
+                </div>
+
+                <button type="submit" class="primary-button" style="width:100%; justify-content:center; min-height:44px;">
+                    {% icon 'check' 16 %}<span>Confirm Venue Booking</span>
+                </button>
+            </form>
+        </section>
+    </aside>
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+function selectVenueForBooking(venueId) {
+    var sel = document.getElementById('id_venue');
+    if (sel) {
+        sel.value = venueId;
+        sel.focus();
+        var formCard = document.getElementById('venueBookingForm');
+        if (formCard) {
+            formCard.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+    }
+}
+</script>
+{% endblock %}

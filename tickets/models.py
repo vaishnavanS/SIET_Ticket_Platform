@@ -26,6 +26,15 @@ class Category(models.Model):
     """Issue categories (admin-editable)"""
     name = models.CharField(max_length=100, unique=True)
     description = models.TextField(blank=True)
+    incharge_instructor = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='incharge_categories',
+        limit_choices_to={'profile__role': 'instructor'},
+        help_text="Instructor / Incharge account that receives issues in this category and allocates technicians",
+    )
     assigned_group = models.ForeignKey('accounts.TechnicianGroup', on_delete=models.SET_NULL, 
                                        null=True, blank=True, related_name='categories')
     created_at = models.DateTimeField(auto_now_add=True)
@@ -51,6 +60,157 @@ class CampusLocation(models.Model):
 
     def __str__(self):
         return self.name
+
+
+class CampusSubLocation(models.Model):
+    """Admin-managed classrooms, labs, and rooms nested under a CampusLocation (e.g., 1A-3C under Tech Park)."""
+
+    class SubType(models.TextChoices):
+        CLASSROOM = 'classroom', 'Classroom'
+        LAB = 'lab', 'Lab'
+        HALL = 'hall', 'Seminar / Hall'
+        OFFICE = 'office', 'Office'
+        HOSTEL = 'hostel', 'Hostel Wing / Room'
+        OTHER = 'other', 'Other'
+
+    campus_location = models.ForeignKey(CampusLocation, on_delete=models.CASCADE, related_name='sub_locations')
+    name = models.CharField(max_length=120, help_text="e.g. 1A, 1B, 2C, VLSI Lab, Seminar Hall")
+    sub_type = models.CharField(max_length=20, choices=SubType.choices, default=SubType.CLASSROOM)
+    order = models.PositiveIntegerField(default=0)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['order', 'name']
+        unique_together = ('campus_location', 'name')
+        verbose_name = 'Campus Sub-Location'
+        verbose_name_plural = 'Campus Sub-Locations'
+
+    def __str__(self):
+        return f"{self.campus_location.name} - {self.name}"
+
+    @classmethod
+    def ensure_default_locations_and_rooms(cls):
+        """Ensure default campus blocks exist and Tech Park has all venue booking classrooms (1A-3C)."""
+        tech_park, _ = CampusLocation.objects.get_or_create(
+            name='Tech Park',
+            defaults={
+                'code': 'TECH_PARK',
+                'description': 'Main Tech Park building with classrooms 1A-3C and engineering labs.',
+                'is_active': True,
+            },
+        )
+        if not tech_park.sub_locations.exists():
+            venue_rooms = ['1A', '1B', '1C', '1D', '2A', '2B', '2C', '2D', '3A', '3B', '3C']
+            for idx, room in enumerate(venue_rooms, start=1):
+                cls.objects.get_or_create(
+                    campus_location=tech_park,
+                    name=room,
+                    defaults={'sub_type': cls.SubType.CLASSROOM, 'order': idx, 'is_active': True},
+                )
+            default_labs = ['VLSI Lab', 'CS Lab 1', 'CS Lab 2', 'AI & Data Science Lab', 'Seminar Hall']
+            for idx, lab in enumerate(default_labs, start=20):
+                cls.objects.get_or_create(
+                    campus_location=tech_park,
+                    name=lab,
+                    defaults={'sub_type': cls.SubType.LAB, 'order': idx, 'is_active': True},
+                )
+
+        if CampusLocation.objects.count() == 1:
+            defaults_blocks = [
+                ('Academic Block', 'ACADEMIC_BLOCK', 'Classrooms and faculty rooms', [('Room 101', 'classroom'), ('Room 102', 'classroom'), ('Auditorium', 'hall')]),
+                ('Admin Block', 'ADMIN_BLOCK', 'Administrative offices and reception', [('Principal Office', 'office'), ('Exam Cell', 'office'), ('Server Room', 'other')]),
+                ('Boys Hostel', 'BOYS_HOSTEL', 'Student residential hostel blocks', [('Block A', 'hostel'), ('Block B', 'hostel'), ('Common Hall', 'hall')]),
+                ('Girls Hostel', 'GIRLS_HOSTEL', 'Student residential hostel blocks', [('Block A', 'hostel'), ('Block B', 'hostel'), ('Common Hall', 'hall')]),
+            ]
+            for b_name, b_code, b_desc, subs in defaults_blocks:
+                blk, created = CampusLocation.objects.get_or_create(
+                    name=b_name,
+                    defaults={'code': b_code, 'description': b_desc, 'is_active': True},
+                )
+                if created:
+                    for idx, (s_name, s_type) in enumerate(subs, start=1):
+                        cls.objects.get_or_create(
+                            campus_location=blk,
+                            name=s_name,
+                            defaults={'sub_type': s_type, 'order': idx, 'is_active': True},
+                        )
+
+
+class IssuePreset(models.Model):
+    """Admin-managed clickable issue options under each Category for zero-typing ticket creation."""
+    category = models.ForeignKey(Category, on_delete=models.CASCADE, related_name='issue_presets')
+    title = models.CharField(max_length=160, help_text="Short clickable issue label, e.g. Wi-Fi Not Connecting")
+    default_description = models.TextField(blank=True, default='', help_text="Auto-filled description when user chooses this issue")
+    default_urgency = models.CharField(max_length=20, choices=TicketUrgency.choices, default=TicketUrgency.MEDIUM)
+    order = models.PositiveIntegerField(default=0)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['order', 'title']
+        unique_together = ('category', 'title')
+        verbose_name = 'Issue Option Preset'
+        verbose_name_plural = 'Issue Option Presets'
+
+    def __str__(self):
+        return f"{self.category.name}: {self.title}"
+
+    @classmethod
+    def ensure_default_presets(cls):
+        """Seed sensible clickable issue options per category when none exist yet."""
+        if cls.objects.exists():
+            return
+        defaults = {
+            'Network Issue': (
+                'Campus Wi-Fi, LAN port, internet connectivity, and router/AP disruptions.',
+                [
+                    ('Wi-Fi Not Connecting', 'Unable to connect to campus Wi-Fi network at the selected location.', TicketUrgency.HIGH),
+                    ('Connected But No Internet Access', 'Device connects to Wi-Fi/LAN but internet pages fail to load.', TicketUrgency.HIGH),
+                    ('LAN Cable / Wall Port Not Working', 'Ethernet wall port shows no link light or fails to obtain IP.', TicketUrgency.MEDIUM),
+                    ('Very Slow Network Speed', 'Internet bandwidth is severely degraded or timing out.', TicketUrgency.MEDIUM),
+                    ('Wi-Fi Access Point Down', 'Access point appears offline or powered off in this room.', TicketUrgency.CRITICAL),
+                ],
+            ),
+            'PC Issue': (
+                'Lab computers, monitors, keyboards, OS boot failures, and software errors.',
+                [
+                    ('PC Not Powering On', 'Workstation fails to turn on or has no power indicator.', TicketUrgency.HIGH),
+                    ('Monitor No Display / Flickering', 'Display stays blank, flickers, or shows No Signal.', TicketUrgency.MEDIUM),
+                    ('Keyboard or Mouse Not Working', 'Input peripheral is unresponsive or damaged.', TicketUrgency.LOW),
+                    ('Software Installation / License Error', 'Required lab software is missing, crashing, or unlicensed.', TicketUrgency.MEDIUM),
+                    ('System Slow / Blue Screen Crash', 'Workstation freezes frequently or reboots with OS error.', TicketUrgency.MEDIUM),
+                ],
+            ),
+            'SEB Issue': (
+                'Safe Exam Browser lockups, exam portal access, camera/audio checks.',
+                [
+                    ('SEB Browser Locked / Stuck', 'Safe Exam Browser is frozen or cannot exit/launch properly.', TicketUrgency.CRITICAL),
+                    ('Exam Portal Not Loading', 'Assessment portal fails to open inside Safe Exam Browser.', TicketUrgency.CRITICAL),
+                    ('Webcam or Microphone Not Detected', 'Proctoring camera or audio device is not recognized in SEB.', TicketUrgency.HIGH),
+                    ('SEB Configuration File Error', 'Exam configuration key or SEB version mismatch error.', TicketUrgency.HIGH),
+                ],
+            ),
+            'Projector & Classroom AV': (
+                'Smart boards, classroom projectors, HDMI cables, and audio systems.',
+                [
+                    ('Projector Not Turning On', 'Classroom projector does not power on with remote or switch.', TicketUrgency.HIGH),
+                    ('HDMI / VGA No Signal', 'Laptop connects but projector shows No Signal.', TicketUrgency.MEDIUM),
+                    ('Classroom Audio / Mic Not Working', 'Speakers or podium microphone has no sound output.', TicketUrgency.MEDIUM),
+                    ('Smart Board Touch Not Responding', 'Interactive display touch calibration or pen input is unresponsive.', TicketUrgency.MEDIUM),
+                ],
+            ),
+        }
+        for cat_name, (cat_desc, items) in defaults.items():
+            cat, _ = Category.objects.get_or_create(name=cat_name, defaults={'description': cat_desc})
+            for idx, (title, desc, urg) in enumerate(items, start=1):
+                cls.objects.get_or_create(
+                    category=cat,
+                    title=title,
+                    defaults={'default_description': desc, 'default_urgency': urg, 'order': idx, 'is_active': True},
+                )
 
 
 class IssueFormField(models.Model):
@@ -355,6 +515,8 @@ class Ticket(models.Model):
     
     # Relationships
     reporter = models.ForeignKey(User, on_delete=models.PROTECT, related_name='reported_tickets')
+    assigned_instructor = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True,
+                                           related_name='instructor_tickets', limit_choices_to={'profile__role': 'instructor'})
     assigned_technician = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True,
                                            related_name='assigned_tickets', limit_choices_to={'profile__role': 'technician'})
     assigned_group = models.ForeignKey('accounts.TechnicianGroup', on_delete=models.SET_NULL, null=True, blank=True)
@@ -446,10 +608,114 @@ class Ticket(models.Model):
         from django.core.exceptions import PermissionDenied
         raise PermissionDenied("Tickets cannot be deleted. All ticket records must be preserved for audit and compliance integrity.")
     
+    def assign_to_instructor(self):
+        """
+        Hand over a newly submitted ticket to the Category's Incharge Instructor
+        (with optional TechnicianGroup context from location/category).
+        Does NOT auto-assign a technician; the Instructor allocates a technician.
+        """
+        instructor = None
+        if self.category and self.category.incharge_instructor:
+            candidate = self.category.incharge_instructor
+            profile = getattr(candidate, 'profile', None)
+            if candidate.is_active and (not profile or (profile.is_active and not profile.is_suspended)):
+                instructor = candidate
+
+        if instructor:
+            self.assigned_instructor = instructor
+            self.save(update_fields=['assigned_instructor', 'updated_at'])
+            try:
+                TicketNotification.objects.create(
+                    recipient=instructor,
+                    ticket=self,
+                    title=f"New Issue Handover: #{self.ticket_number}",
+                    message=f"Ticket #{self.ticket_number} ({self.category.name}) - '{self.title}' requires technician allocation.",
+                    notification_type=TicketNotification.NotificationType.HANDED_OVER
+                )
+            except Exception:
+                pass
+            try:
+                from .services import send_ticket_to_instructor_email
+                send_ticket_to_instructor_email(self, instructor)
+            except Exception:
+                pass
+            return instructor
+
+        # Fallback: notify active admins if no category instructor is configured
+        try:
+            admin_users = User.objects.filter(
+                profile__role='admin', profile__is_active=True, profile__is_suspended=False
+            ).exclude(pk=self.reporter_id)
+            for adm in admin_users:
+                TicketNotification.objects.create(
+                    recipient=adm,
+                    ticket=self,
+                    title=f"Unrouted Issue #{self.ticket_number}",
+                    message=f"Ticket #{self.ticket_number} ({self.category.name}) has no Incharge Instructor assigned yet.",
+                    notification_type=TicketNotification.NotificationType.HANDED_OVER
+                )
+        except Exception:
+            pass
+        return None
+
+    def allocate_technician(self, technician, assigned_by=None):
+        """
+        Allocate a technician to this ticket (called by Instructor Incharge or Admin).
+        Transitions OPEN tickets to IN_PROGRESS and dispatches anonymized notifications/emails.
+        """
+        old_tech = self.assigned_technician
+        self.assigned_technician = technician
+        if not self.assigned_at:
+            self.assigned_at = timezone.now()
+        if self.status == TicketStatus.OPEN:
+            self.status = TicketStatus.IN_PROGRESS
+        self.save(update_fields=['assigned_technician', 'assigned_at', 'status', 'updated_at'])
+
+        if assigned_by:
+            TicketHistory.objects.create(
+                ticket=self,
+                changed_by=assigned_by,
+                field_name='Technician Allocation',
+                old_value=old_tech.username if old_tech else 'Unassigned',
+                new_value=technician.username if technician else 'Unassigned',
+            )
+
+        if technician:
+            try:
+                TicketNotification.objects.create(
+                    recipient=technician,
+                    ticket=self,
+                    title=f"New Ticket Allocated: #{self.ticket_number}",
+                    message=f"You have been allocated to Ticket #{self.ticket_number} - '{self.title}' ({self.get_urgency_display()})",
+                    notification_type=TicketNotification.NotificationType.ASSIGNED
+                )
+            except Exception:
+                pass
+            try:
+                from .services import send_ticket_assigned_email
+                send_ticket_assigned_email(self, technician)
+            except Exception:
+                pass
+
+        if self.reporter and self.reporter != assigned_by:
+            try:
+                TicketNotification.objects.create(
+                    recipient=self.reporter,
+                    ticket=self,
+                    title=f"Ticket #{self.ticket_number} Technician Allocated",
+                    message=f"A support technician has been allocated to your Ticket #{self.ticket_number} ('{self.title}') and work is now in progress.",
+                    notification_type=TicketNotification.NotificationType.ASSIGNED
+                )
+            except Exception:
+                pass
+        return technician
+
     def assign_to_technician(self):
         """Auto-assign ticket to technician using location routing, category group routing, or round-robin method"""
+        # Technician groups and automatic assignment are deprecated. Allocation is performed by the category instructor.
         if self.assigned_technician:
             return self.assigned_technician  # Already assigned
+        return None
         
         tech = None
         target_group = None
@@ -639,6 +905,7 @@ class TicketHistory(models.Model):
 class TicketNotification(models.Model):
     """In-app notifications for ticket status changes and comments"""
     class NotificationType(models.TextChoices):
+        HANDED_OVER = 'handed_over', 'Handed Over to Incharge'
         RESOLVED = 'resolved', 'Issue Resolved'
         COMMENT = 'comment', 'New Comment'
         REOPENED = 'reopened', 'Ticket Reopened'
@@ -718,5 +985,3 @@ class SolutionArticle(models.Model):
 
 
 TargetCategory = SolutionArticle.TargetCategory
-
-

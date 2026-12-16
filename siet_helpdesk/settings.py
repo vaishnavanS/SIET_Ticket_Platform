@@ -105,6 +105,8 @@ INSTALLED_APPS = [
     'corsheaders',
     'accounts',
     'tickets',
+    'bookings',
+    'reports',
 ]
 
 MIDDLEWARE = [
@@ -132,6 +134,10 @@ TEMPLATES = [
                 'django.contrib.auth.context_processors.auth',
                 'django.contrib.messages.context_processors.messages',
                 'tickets.context_processors.ticket_notifications_processor',
+                'accounts.context_processors.nav_context',
+            ],
+            'builtins': [
+                'accounts.templatetags.ui_tags',
             ],
         },
     },

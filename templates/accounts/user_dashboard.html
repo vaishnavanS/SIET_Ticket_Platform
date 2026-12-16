@@ -1,211 +1,127 @@
-{% load static %}
-<!DOCTYPE html>
-<html lang="en">
-<head>
-    <link rel="icon" type="image/jpeg" href="{% static 'images/logo.jpg' %}">
-    <link rel="shortcut icon" type="image/jpeg" href="{% static 'images/logo.jpg' %}">
-    <link rel="icon" type="image/x-icon" href="/favicon.ico">
-    <link rel="icon" type="image/png" sizes="32x32" href="{% static 'images/favicon.png' %}?v=3">
-    <link rel="apple-touch-icon" href="{% static 'images/favicon.png' %}?v=3">
+{% extends 'base_app.html' %}
+{% block title %}Home{% endblock %}
 
+{% block content %}
+<div class="page-heading">
+    <div>
+        <p class="eyebrow">CAMPUS IT SUPPORT</p>
+        <h1>Welcome, {{ request.user.first_name|default:request.user.username }}</h1>
+        <p>Submit campus support issues privately, verify completed fixes, and track live status updates.</p>
+    </div>
+    {% if can_book_venue %}
+    <a href="{% url 'bookings:index' %}" class="primary-button">{% icon 'building' 15 %}<span>Book a Venue (1A - 3C)</span></a>
+    {% endif %}
+</div>
 
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Home - SIET Helpdesk</title>
-    <link rel="stylesheet" href="{% static 'css/role_dashboard.css' %}?v=4.0">
-</head>
-<body>
-    <header class="topbar">
-        <div class="topbar-left">
-            <button id="hamburgerBtn" class="hamburger-btn" type="button" aria-label="Open Menu">
-                <span></span>
-                <span></span>
-                <span></span>
-            </button>
-            <strong>SIET Helpdesk</strong>
+{% if pending_resolutions_count > 0 %}
+<div class="pending-resolution-alert">
+    <div>
+        <strong style="display:inline-flex; align-items:center; gap:7px;">
+            {% icon 'alert' 16 %}
+            <span>You have {{ pending_resolutions_count }} ticket(s) waiting for your verification</span>
+        </strong>
+        <p>The technician has marked your issue as resolved. Confirm to close it, or reopen if it is still not solved.</p>
+    </div>
+    <a href="{% url 'tickets:my_tickets' %}?status=resolved" class="primary-button" style="padding:8px 16px; font-size:13px; white-space:nowrap; text-decoration:none;">
+        <span>Review &amp; Verify</span> {% icon 'arrow-right' 14 %}
+    </a>
+</div>
+{% endif %}
+
+<section class="portal-cards-grid">
+    <div class="portal-card featured">
+        <div>
+            <span class="portal-tag featured">Quick Submission</span>
+            <h2>Report an Issue</h2>
+            <p>Submit a campus issue directly to the designated Issue Incharge. Your identity remains private.</p>
         </div>
-        <nav>
-            <a href="{% url 'accounts:user_dashboard' %}" class="active">Home</a>
-            <a href="{% url 'tickets:solutions_list' %}">Solutions</a>
-            <a href="{% url 'tickets:user_catalog' %}">Service Catalog</a>
-            <a href="{% url 'tickets:my_tickets' %}">My Tickets & History</a>
-            <a href="{% url 'tickets:create' %}">Report an Issue</a>
-            {% include 'includes/notification_bell.html' %}
-            <div class="user-profile-menu">
-                <button type="button" class="user-avatar-btn" id="userAvatarBtn" onclick="toggleProfileDropdown(event)" aria-label="User profile">
-                    <span class="avatar-circle">{{ request.user.profile.get_initials }}</span>
-                    <span class="user-dropdown-arrow">▾</span>
-                </button>
-                <div class="profile-dropdown-card" id="profileDropdownCard">
-                    <a href="{% url 'accounts:profile' %}" class="dropdown-item">Profile</a>
-                    <div class="dropdown-divider"></div>
-                    <a href="{% url 'accounts:logout' %}" class="dropdown-item">Log out</a>
-                </div>
-            </div>
-        </nav>
-    </header>
-
-    <!-- Mobile Sidebar Drawer -->
-    <div id="sidebarBackdrop" class="sidebar-backdrop"></div>
-    <aside id="mobileSidebar" class="mobile-sidebar">
-        <div class="sidebar-header">
-            <button id="sidebarCloseBtn" class="sidebar-close-btn" type="button" aria-label="Close Menu">✕</button>
-            <div class="sidebar-brand">
-                <strong>SIET Helpdesk</strong>
-            </div>
+        <div class="portal-action-wrap">
+            <a class="primary-button full-width" href="{% url 'tickets:create' %}"><span>Report an Issue</span> {% icon 'arrow-right' 14 %}</a>
         </div>
-        <nav class="sidebar-nav">
-            <a href="{% url 'accounts:user_dashboard' %}" class="sidebar-link active">Home</a>
-            <a href="{% url 'tickets:solutions_list' %}" class="sidebar-link">Solutions</a>
-            <a href="{% url 'tickets:user_catalog' %}" class="sidebar-link">Service Catalog</a>
-            <a href="{% url 'tickets:my_tickets' %}" class="sidebar-link">My Tickets & History</a>
-            <a href="{% url 'tickets:create' %}" class="sidebar-link">Report an Issue</a>
-            {% include 'includes/sidebar_notifications.html' %}
-            <a href="{% url 'accounts:profile' %}" class="sidebar-link">My Profile</a>
-            <a href="{% url 'accounts:logout' %}" class="sidebar-link logout">Logout</a>
-        </nav>
-    </aside>
+    </div>
 
-    <main class="page-shell">
-        {% if messages %}
-        <div class="alert-messages">
-            {% for message in messages %}
-            <div class="alert alert-{{ message.tags }}">{{ message }}</div>
-            {% endfor %}
+    <div class="portal-card">
+        <div>
+            <span class="portal-tag">Live Tracking</span>
+            <h2>My Tickets &amp; History</h2>
+            <p>Track progress, reply anonymously, confirm resolved fixes, or reopen unresolved tickets.</p>
         </div>
-        {% endif %}
-
-        <div class="page-heading">
-            <div>
-                <p class="eyebrow">Campus IT Support</p>
-                <h1>Welcome, {{ request.user.first_name|default:request.user.username }}</h1>
-                <p>Select an option to submit or track IT requests.</p>
-            </div>
-        </div>
-
-        {% if pending_resolutions_count > 0 %}
-        <div class="pending-resolution-alert">
-            <div>
-                <strong style="display: inline-flex; align-items: center; gap: 7px;">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#b45309" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                        <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path>
-                        <line x1="12" y1="9" x2="12" y2="13"></line>
-                        <line x1="12" y1="17" x2="12.01" y2="17"></line>
-                    </svg>
-                    <span>You have {{ pending_resolutions_count }} ticket(s) marked as Resolved</span>
-                </strong>
-                <p>The technician has resolved your issue. Please review and confirm to close your request.</p>
-            </div>
-            <a href="{% url 'tickets:my_tickets' %}?status=resolved" class="primary-button" style="padding: 8px 16px; font-size: 13px; white-space: nowrap; text-decoration: none;">
-                Review & Confirm &rarr;
+        <div class="portal-action-wrap">
+            <a class="secondary-button full-width" href="{% url 'tickets:my_tickets' %}">
+                <span>{% if open_count > 0 %}Track My Tickets ({{ open_count }}){% else %}Track My Tickets{% endif %}</span>
+                {% icon 'arrow-right' 14 %}
             </a>
         </div>
-        {% endif %}
+    </div>
 
-        <!-- 3 Primary Portal Action Options -->
-        <section class="portal-cards-grid">
-            <!-- Option 1: Report an Issue -->
-            <div class="portal-card featured">
+    {% if can_book_venue %}
+    <div class="portal-card">
+        <div>
+            <span class="portal-tag">Staff Exclusive (@siet.ac.in)</span>
+            <h2>Venue Booking</h2>
+            <p>Check live classroom availability and reserve halls 1A through 3C with timing and purpose.</p>
+        </div>
+        <div class="portal-action-wrap">
+            <a class="secondary-button full-width" href="{% url 'bookings:index' %}"><span>Open Venue Booking</span> {% icon 'arrow-right' 14 %}</a>
+        </div>
+    </div>
+    {% else %}
+    <div class="portal-card">
+        <div>
+            <span class="portal-tag">Self-Help Guides</span>
+            <h2>Service Catalog &amp; Solutions</h2>
+            <p>Browse guided service requests and quick-fix campus IT solutions.</p>
+        </div>
+        <div class="portal-action-wrap">
+            <a class="secondary-button full-width" href="{% url 'tickets:user_catalog' %}"><span>Browse Catalog</span> {% icon 'arrow-right' 14 %}</a>
+        </div>
+    </div>
+    {% endif %}
+</section>
+
+<div class="content-grid" style="margin-top:26px;">
+    <div class="panel" style="padding:22px;">
+        <div class="panel-heading" style="padding:0 0 14px; margin-bottom:14px;">
+            <div>
+                <h2>Tickets Overview</h2>
+                <p class="muted" style="margin:2px 0 0; font-size:13px;">Summary of your submitted issues</p>
+            </div>
+            <a href="{% url 'tickets:my_tickets' %}" class="primary-button" style="min-height:34px; padding:0 14px; font-size:13px;"><span>View All</span> {% icon 'arrow-right' 13 %}</a>
+        </div>
+        <div class="kpi-grid" style="grid-template-columns:repeat(auto-fit, minmax(130px, 1fr)); margin-bottom:0;">
+            <div class="kpi-card info"><span>Open / Active</span><strong>{{ open_count }}</strong><small>Being worked on</small></div>
+            <div class="kpi-card warn"><span>Verify Fix</span><strong>{{ awaiting_confirm_count }}</strong><small>Awaiting sign-off</small></div>
+            <div class="kpi-card"><span>Closed</span><strong>{{ closed_count }}</strong><small>Completed</small></div>
+        </div>
+    </div>
+
+    <div class="panel" style="padding:22px;">
+        <div class="panel-heading" style="padding:0 0 14px; margin-bottom:14px;">
+            <h2>How The Workflow Works</h2>
+        </div>
+        <div style="display:flex; flex-direction:column; gap:12px;">
+            <div style="display:flex; gap:10px; align-items:flex-start;">
+                <span style="background:#e4f4e3; color:#286331; width:24px; height:24px; border-radius:50%; display:flex; align-items:center; justify-content:center; font-weight:bold; font-size:12px; flex-shrink:0;">1</span>
                 <div>
-                    <span class="portal-tag featured">Quick Submission</span>
-                    <h2>Report an Issue</h2>
-                    <p>Submit a new issue directly to technical support.</p>
-                </div>
-                <div class="portal-action-wrap">
-                    <a class="primary-button full-width" href="{% url 'tickets:create' %}">Report an Issue &rarr;</a>
+                    <strong style="color:#123d18; font-size:13.5px;">Report Issue Privately</strong>
+                    <p class="muted" style="margin:1px 0 0; font-size:12.5px;">Submitted anonymously to the Issue Title Incharge.</p>
                 </div>
             </div>
-
-            <!-- Option 2: Service Catalog -->
-            <div class="portal-card">
+            <div style="display:flex; gap:10px; align-items:flex-start;">
+                <span style="background:#e4f4e3; color:#286331; width:24px; height:24px; border-radius:50%; display:flex; align-items:center; justify-content:center; font-weight:bold; font-size:12px; flex-shrink:0;">2</span>
                 <div>
-                    <span class="portal-tag">Services & Guides</span>
-                    <h2>Service Catalog</h2>
-                    <p>Browse campus services and guided request forms.</p>
-                </div>
-                <div class="portal-action-wrap">
-                    <a class="secondary-button full-width" href="{% url 'tickets:user_catalog' %}">Browse Catalog &rarr;</a>
+                    <strong style="color:#123d18; font-size:13.5px;">Incharge Allocates Technician</strong>
+                    <p class="muted" style="margin:1px 0 0; font-size:12.5px;">The Incharge reviews and assigns an active technician.</p>
                 </div>
             </div>
-
-            <!-- Option 3: My Tickets & History -->
-            <div class="portal-card">
+            <div style="display:flex; gap:10px; align-items:flex-start;">
+                <span style="background:#e4f4e3; color:#286331; width:24px; height:24px; border-radius:50%; display:flex; align-items:center; justify-content:center; font-weight:bold; font-size:12px; flex-shrink:0;">3</span>
                 <div>
-                    <span class="portal-tag">Live Tracking</span>
-                    <h2>My Tickets & History</h2>
-                    <p>View progress, updates, and resolution timeline.</p>
-                </div>
-                <div class="portal-action-wrap">
-                    <a class="secondary-button full-width" href="{% url 'tickets:my_tickets' %}">
-                        {% if open_count > 0 %}
-                            Track My Tickets ({{ open_count }}) &rarr;
-                        {% else %}
-                            Track My Tickets &rarr;
-                        {% endif %}
-                    </a>
-                </div>
-            </div>
-        </section>
-
-        <!-- Quick Summary & Support Guide -->
-        <div class="content-grid" style="margin-top: 28px;">
-            <!-- Left Panel: My Tickets Quick Summary -->
-            <div class="panel" style="padding: 22px;">
-                <div class="panel-heading" style="padding: 0 0 14px; margin-bottom: 14px;">
-                    <div>
-                        <h2>Tickets Overview</h2>
-                        <p class="muted" style="margin: 2px 0 0; font-size: 13px;">Your active request count</p>
-                    </div>
-                    <a href="{% url 'tickets:my_tickets' %}" class="primary-button" style="min-height: 34px; padding: 0 14px; font-size: 13px;">View All &rarr;</a>
-                </div>
-
-                <div class="stats-grid" style="grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 0;">
-                    <div class="stat-card" style="padding: 14px 16px;">
-                        <span style="margin-bottom: 6px; font-size: 13px;">Open / In Progress</span>
-                        <strong style="font-size: 26px;">{{ open_count }}</strong>
-                        <small style="margin-top: 4px;">Active issues</small>
-                    </div>
-                    <div class="stat-card" style="padding: 14px 16px;">
-                        <span style="margin-bottom: 6px; font-size: 13px;">Resolved / Closed</span>
-                        <strong style="font-size: 26px;">{{ closed_count }}</strong>
-                        <small style="margin-top: 4px;">Completed</small>
-                    </div>
-                </div>
-            </div>
-
-            <!-- Right Panel: How Helpdesk Works -->
-            <div class="panel" style="padding: 22px;">
-                <div class="panel-heading" style="padding: 0 0 14px; margin-bottom: 14px;">
-                    <h2>How It Works</h2>
-                </div>
-                <div style="display: flex; flex-direction: column; gap: 12px;">
-                    <div style="display: flex; gap: 10px; align-items: flex-start;">
-                        <span style="background: #e4f4e3; color: #286331; width: 24px; height: 24px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: bold; font-size: 12px; flex-shrink: 0;">1</span>
-                        <div>
-                            <strong style="color: #123d18; font-size: 13.5px;">Submit Issue</strong>
-                            <p class="muted" style="margin: 1px 0 0; font-size: 12.5px;">Report directly or select a category.</p>
-                        </div>
-                    </div>
-                    <div style="display: flex; gap: 10px; align-items: flex-start;">
-                        <span style="background: #e4f4e3; color: #286331; width: 24px; height: 24px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: bold; font-size: 12px; flex-shrink: 0;">2</span>
-                        <div>
-                            <strong style="color: #123d18; font-size: 13.5px;">Auto Routing</strong>
-                            <p class="muted" style="margin: 1px 0 0; font-size: 12.5px;">Assigned to the dedicated support team.</p>
-                        </div>
-                    </div>
-                    <div style="display: flex; gap: 10px; align-items: flex-start;">
-                        <span style="background: #e4f4e3; color: #286331; width: 24px; height: 24px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: bold; font-size: 12px; flex-shrink: 0;">3</span>
-                        <div>
-                            <strong style="color: #123d18; font-size: 13.5px;">Track Progress</strong>
-                            <p class="muted" style="margin: 1px 0 0; font-size: 12.5px;">Follow real-time status updates.</p>
-                        </div>
-                    </div>
+                    <strong style="color:#123d18; font-size:13.5px;">Verify &amp; Close (or Reopen)</strong>
+                    <p class="muted" style="margin:1px 0 0; font-size:12.5px;">Only you can close the ticket after verifying. Reopen anytime if still unresolved.</p>
                 </div>
             </div>
         </div>
-
-    </main>
-
-    <script src="{% static 'js/mobile_nav.js' %}?v=4.0"></script>
-</body>
-</html>
+    </div>
+</div>
+{% endblock %}

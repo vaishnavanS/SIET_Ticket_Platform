@@ -31,6 +31,8 @@ urlpatterns = [
     path(f'{ADMIN_URL_PATH}/', admin.site.urls),
     path('accounts/', include('accounts.urls')),
     path('tickets/', include('tickets.urls')),
+    path('venues/', include('bookings.urls')),
+    path('reports/', include('reports.urls')),
 ]
 
 # Serve media files in development

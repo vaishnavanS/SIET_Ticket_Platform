@@ -1,4 +1,6 @@
-@import url('https://fonts.googleapis.com/css2?family=Outfit:wght@500;600;700;800;900&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap');
+:root {
+    --siet-font: 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, Roboto, 'Helvetica Neue', Arial, sans-serif;
+}
 
 * {
     margin: 0;
@@ -7,16 +9,18 @@
 }
 
 body {
-    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-    background-color: #f7fbf6;
-    background-image: radial-gradient(#e4eee2 1px, transparent 1px);
+    font-family: var(--siet-font);
+    background-color: #f4f8f3;
+    background-image: radial-gradient(#e0ece0 1px, transparent 1px);
     background-size: 92px 92px;
     min-height: 100vh;
     display: flex;
     flex-direction: column;
-    color: #173b1c;
-    -webkit-font-smoothing: antialiased;
-    -moz-osx-font-smoothing: grayscale;
+    color: #153519;
+}
+
+button, input, select, textarea {
+    font-family: var(--siet-font);
 }
 
 .navbar {
@@ -52,10 +56,10 @@ body {
 
 .logo-text {
     color: #ffffff;
-    font-family: 'Outfit', sans-serif;
+    font-family: var(--siet-font);
     font-size: 16.5px;
     font-weight: 700;
-    letter-spacing: 0.4px;
+    letter-spacing: 0.2px;
     display: inline-flex;
     align-items: center;
     gap: 8px;
@@ -100,10 +104,10 @@ body {
 
 .navbar-college-name {
     color: #ffffff;
-    font-family: 'Outfit', 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-    font-size: 16px;
-    font-weight: 800;
-    letter-spacing: 1.4px;
+    font-family: var(--siet-font);
+    font-size: 15.5px;
+    font-weight: 700;
+    letter-spacing: 0.8px;
     text-transform: uppercase;
     white-space: nowrap;
     line-height: 1.2;
@@ -397,10 +401,10 @@ body {
         border: 1px solid #b7e4ae;
         border-radius: 999px;
         color: #0d4a17;
-        font-family: 'Outfit', sans-serif;
+        font-family: var(--siet-font);
         font-size: 12.5px;
-        font-weight: 800;
-        letter-spacing: 0.8px;
+        font-weight: 700;
+        letter-spacing: 0.5px;
         text-transform: uppercase;
         text-align: center;
         box-shadow: 0 2px 8px rgba(0, 70, 0, 0.08);

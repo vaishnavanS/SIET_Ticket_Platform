@@ -15,6 +15,7 @@ urlpatterns = [
     path('service-catalog/<int:pk>/toggle/', views.service_catalog_toggle, name='catalog_toggle'),
     path('<int:pk>/', views.ticket_detail, name='detail'),
     path('<int:pk>/edit/', views.ticket_edit, name='edit'),
+    path('<int:pk>/allocate/', views.ticket_allocate_technician, name='allocate_technician'),
     path('<int:pk>/status/', views.ticket_update_status, name='update_status'),
     path('<int:pk>/comment/', views.ticket_add_comment, name='add_comment'),
     path('<int:pk>/confirm/', views.ticket_confirm_resolution, name='confirm_resolution'),

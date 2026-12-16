@@ -1,387 +1,297 @@
-{% load static %}
-<!DOCTYPE html>
-<html lang="en">
-<head>
-    <link rel="icon" type="image/jpeg" href="{% static 'images/logo.jpg' %}">
-    <link rel="shortcut icon" type="image/jpeg" href="{% static 'images/logo.jpg' %}">
-    <link rel="icon" type="image/x-icon" href="/favicon.ico">
-    <link rel="icon" type="image/png" sizes="32x32" href="{% static 'images/favicon.png' %}?v=3">
-    <link rel="apple-touch-icon" href="{% static 'images/favicon.png' %}?v=3">
+{% extends 'base_app.html' %}
+{% block title %}Users & Roles{% endblock %}
 
-
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Users - SIET Helpdesk</title>
-    <link rel="stylesheet" href="{% static 'css/role_dashboard.css' %}?v=4.0">
-</head>
-<body>
-<header class="topbar">
-    <div class="topbar-left">
-        <button id="hamburgerBtn" class="hamburger-btn" type="button" aria-label="Open Menu">
-            <span></span>
-            <span></span>
-            <span></span>
-        </button>
-        <strong>SIET Helpdesk</strong>
+{% block content %}
+<div class="page-heading">
+    <div>
+        <p class="eyebrow">USER &amp; ROLE MANAGEMENT</p>
+        <h1>Users &amp; Role Assignments</h1>
+        <p>View and edit all campus accounts, assign roles (Admin, Instructor/Incharge, Technician, Normal User), and manage account status.</p>
     </div>
-    <nav class="admin-nav">
-        <a href="{% url 'accounts:admin_dashboard' %}">Overview</a>
-        <div class="dropdown">
-            <button class="dropdown-btn active" type="button">Administration ▾</button>
-            <div class="dropdown-menu">
-                <a class="active" href="{% url 'accounts:admin_users' %}">Users</a>
-                <a href="{% url 'accounts:admin_groups' %}">Technician groups</a>
-                <a href="{% url 'tickets:admin_locations' %}">Campus Locations</a>
-                <a href="{% url 'tickets:form_builder' %}">Forms & Dynamic Studio</a>
-                <a href="{% url 'tickets:admin_solutions' %}">Solutions & Quick Fixes</a>
-                <a href="{% url 'accounts:admin_email_settings' %}">Email & SMTP Settings</a>
-            </div>
+    <a class="primary-button" href="{% url 'accounts:admin_create_user' %}">{% icon 'plus' 15 %}<span>Create User</span></a>
+</div>
+
+<section class="kpi-grid">
+    <a href="{% url 'accounts:admin_users' %}" class="kpi-card"><span>Total Users</span><strong>{{ total_count }}</strong><small>All registered accounts</small></a>
+    <a href="?role=instructor" class="kpi-card info"><span>Incharges</span><strong>{{ instructor_count }}</strong><small>Category instructors</small></a>
+    <a href="?role=technician" class="kpi-card warn"><span>Technicians</span><strong>{{ tech_count }}</strong><small>Field support</small></a>
+    <a href="?role=normal_user" class="kpi-card"><span>Normal Users</span><strong>{{ user_count }}</strong><small>Students &amp; staff</small></a>
+    <a href="?status=suspended" class="kpi-card danger"><span>Suspended</span><strong>{{ suspended_count }}</strong><small>Disabled logins</small></a>
+</section>
+
+<div class="user-filter-panel">
+    <form method="get" action="{% url 'accounts:admin_users' %}" class="user-filter-form">
+        <div class="user-search-input-wrap">
+            <span class="search-icon" style="display:flex; align-items:center;">{% icon 'search' 15 %}</span>
+            <input type="text" name="q" value="{{ search_query }}" placeholder="Search by username, name, or email...">
         </div>
-        <a href="{% url 'tickets:catalog_manager' %}">Service Catalog</a>
-        <a href="{% url 'accounts:admin_tickets' %}">Issue Reports</a>
-        {% include 'includes/notification_bell.html' %}
-        <div class="user-profile-menu">
-            <button type="button" class="user-avatar-btn" id="userAvatarBtn" onclick="toggleProfileDropdown(event)" aria-label="User profile">
-                <span class="avatar-circle">{{ request.user.profile.get_initials }}</span>
-                <span class="user-dropdown-arrow">▾</span>
-            </button>
-            <div class="profile-dropdown-card" id="profileDropdownCard">
-                <a href="{% url 'accounts:profile' %}" class="dropdown-item">Profile</a>
-                <div class="dropdown-divider"></div>
-                <a href="{% url 'accounts:logout' %}" class="dropdown-item">Log out</a>
-            </div>
-        </div>
-    </nav>
-</header>
 
-<!-- Mobile Sidebar Drawer -->
-<div id="sidebarBackdrop" class="sidebar-backdrop"></div>
-<aside id="mobileSidebar" class="mobile-sidebar">
-    <div class="sidebar-header">
-        <button id="sidebarCloseBtn" class="sidebar-close-btn" type="button" aria-label="Close Menu">✕</button>
-        <div class="sidebar-brand">
-            <strong>SIET Helpdesk</strong>
-        </div>
-    </div>
-    <nav class="sidebar-nav">
-        <a href="{% url 'accounts:admin_dashboard' %}" class="sidebar-link">Overview</a>
-        <a href="{% url 'accounts:admin_users' %}" class="sidebar-link active">Users</a>
-        <a href="{% url 'accounts:admin_groups' %}" class="sidebar-link">Technician Groups</a>
-        <a href="{% url 'tickets:admin_locations' %}" class="sidebar-link">Campus Locations</a>
-        <a href="{% url 'tickets:form_builder' %}" class="sidebar-link">Forms & Dynamic Studio</a>
-        <a href="{% url 'tickets:admin_solutions' %}" class="sidebar-link">Solutions & Quick Fixes</a>
-        <a href="{% url 'accounts:admin_email_settings' %}" class="sidebar-link">Email & SMTP Settings</a>
-        <a href="{% url 'tickets:catalog_manager' %}" class="sidebar-link">Service Catalog</a>
-        <a href="{% url 'accounts:admin_tickets' %}" class="sidebar-link">Issue Reports</a>
-        {% include 'includes/sidebar_notifications.html' %}
-        <a href="{% url 'accounts:profile' %}" class="sidebar-link">My Profile</a>
-        <a href="{% url 'accounts:logout' %}" class="sidebar-link logout">Logout</a>
-    </nav>
-</aside>
+        <select name="role" class="user-filter-select">
+            <option value="">-- All Roles --</option>
+            {% for value, label in role_choices %}
+            <option value="{{ value }}" {% if selected_role == value %}selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+        </select>
 
-<main class="page-shell">
-    {% if messages %}
-    <div class="alert-messages" style="margin-bottom: 20px;">
-        {% for message in messages %}
-        <div class="alert alert-{{ message.tags }}">{{ message }}</div>
-        {% endfor %}
-    </div>
-    {% endif %}
+        <select name="status" class="user-filter-select">
+            <option value="">-- All Statuses --</option>
+            <option value="active" {% if selected_status == 'active' %}selected{% endif %}>Active</option>
+            <option value="suspended" {% if selected_status == 'suspended' %}selected{% endif %}>Suspended</option>
+        </select>
 
-    <div class="page-heading">
-        <div>
-            <p class="eyebrow">USER MANAGEMENT</p>
-            <h1>Users</h1>
-            <p>Filter, search, and manage platform accounts and support roles.</p>
-        </div>
-        <a class="primary-button" href="{% url 'accounts:admin_create_user' %}">+ Create User</a>
-    </div>
-
-    <!-- Detailed Filter & Search Card -->
-    <div class="user-filter-panel">
-        <form method="get" action="{% url 'accounts:admin_users' %}" class="user-filter-form">
-            <!-- Keyword Search -->
-            <div class="user-search-input-wrap">
-                <span class="search-icon" style="display: flex; align-items: center;">
-                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                        <circle cx="11" cy="11" r="8"></circle>
-                        <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-                    </svg>
-                </span>
-                <input type="text" name="q" value="{{ search_query }}" placeholder="Search by username, name, or email...">
-            </div>
-
-            <!-- Role Filter Dropdown -->
-            <select name="role" class="user-filter-select">
-                <option value="">-- All Roles --</option>
-                {% for value, label in role_choices %}
-                <option value="{{ value }}" {% if selected_role == value %}selected{% endif %}>{{ label }}</option>
-                {% endfor %}
-            </select>
-
-            <!-- Status Filter Dropdown -->
-            <select name="status" class="user-filter-select">
-                <option value="">-- All Statuses --</option>
-                <option value="active" {% if selected_status == 'active' %}selected{% endif %}>Active</option>
-                <option value="suspended" {% if selected_status == 'suspended' %}selected{% endif %}>Suspended</option>
-            </select>
-
-            <!-- Technician Group Filter (If exists) -->
-            {% if technician_groups %}
-            <select name="group" class="user-filter-select">
-                <option value="">-- All Technician Groups --</option>
-                {% for grp in technician_groups %}
-                <option value="{{ grp.id }}" {% if selected_group == grp.id|stringformat:"s" %}selected{% endif %}>{{ grp.name }}</option>
-                {% endfor %}
-            </select>
+        <div class="user-filter-actions">
+            <button type="submit" class="primary-button" style="min-height:40px; padding:0 16px;">Apply Filters</button>
+            {% if selected_role or selected_status or search_query %}
+            <a href="{% url 'accounts:admin_users' %}" class="secondary-button" style="min-height:40px; padding:0 14px; text-decoration:none;">Clear</a>
             {% endif %}
+        </div>
+    </form>
 
-            <div class="user-filter-actions">
-                <button type="submit" class="primary-button" style="min-height: 40px; padding: 0 16px;">Apply Filters</button>
-                {% if selected_role or selected_status or selected_group or search_query %}
-                <a href="{% url 'accounts:admin_users' %}" class="secondary-button" style="min-height: 40px; padding: 0 14px; text-decoration: none;">✕ Clear</a>
-                {% endif %}
+    <div class="user-filter-badge-bar">
+        <span>Showing <strong>{{ users|length }}</strong> of <strong>{{ total_count }}</strong> users</span>
+    </div>
+</div>
+
+<section class="panel">
+    <div class="table-responsive">
+        <table class="cards-mobile">
+            <thead>
+                <tr>
+                    <th>Account</th>
+                    <th>Email &amp; Domain Type</th>
+                    <th>Role</th>
+                    <th>Department</th>
+                    <th>Status</th>
+                    <th>Actions</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for item in users %}
+                <tr>
+                    <td data-label="Account">
+                        <strong>{{ item.username }}</strong>
+                        {% if item == request.user %}
+                        <span class="role-chip" style="margin-left:4px;">You</span>
+                        {% endif %}
+                        <small style="display:block; color:var(--siet-muted);">{{ item.get_full_name|default:'-' }}</small>
+                    </td>
+                    <td data-label="Email">
+                        <span>{{ item.email|default:'-' }}</span>
+                        <small style="display:block; color:var(--siet-muted);">{{ item.profile.get_account_type_display }}</small>
+                    </td>
+                    <td data-label="Role">
+                        <span class="role-chip role-{{ item.profile.role }}">{{ item.profile.get_role_display }}</span>
+                    </td>
+                    <td data-label="Department">{{ item.profile.department|default:'-' }}</td>
+                    <td data-label="Status">
+                        {% if item.profile.is_suspended %}
+                        <span class="status suspended">Suspended</span>
+                        {% else %}
+                        <span class="status active">Active</span>
+                        {% endif %}
+                    </td>
+                    <td data-label="Actions">
+                        {% if item != request.user %}
+                        <div class="row-actions" style="flex-wrap:wrap;">
+                            <button class="text-button" type="button" onclick="openEditUserModal('{{ item.id }}', '{{ item.username|escapejs }}', '{{ item.first_name|escapejs }}', '{{ item.last_name|escapejs }}', '{{ item.email|escapejs }}', '{{ item.profile.department|escapejs }}', '{{ item.profile.phone_number|escapejs }}', '{{ item.profile.role|escapejs }}', '{{ item.profile.account_type|escapejs }}')">Edit</button>
+                            {% if item.profile.is_suspended %}
+                            <form method="post" action="{% url 'accounts:admin_user_action' item.id 'activate' %}">
+                                {% csrf_token %}
+                                <button class="text-button" type="submit">Activate</button>
+                            </form>
+                            {% else %}
+                            <form method="post" action="{% url 'accounts:admin_user_action' item.id 'suspend' %}">
+                                {% csrf_token %}
+                                <button class="text-button" type="submit">Suspend</button>
+                            </form>
+                            {% endif %}
+                            <button class="text-button" type="button" onclick="openResetModal('{{ item.id }}', '{{ item.username|escapejs }}')">Reset Pwd</button>
+                            <button class="text-button delete-button" type="button" onclick="openDeleteModal('{{ item.id }}', '{{ item.username|escapejs }}', '{{ item.profile.get_role_display|escapejs }}', {{ item.reported_tickets.count }}, {{ item.assigned_tickets.count }})">Delete</button>
+                        </div>
+                        {% else %}
+                        <span class="muted">Current admin</span>
+                        {% endif %}
+                    </td>
+                </tr>
+                {% empty %}
+                <tr>
+                    <td colspan="6" style="text-align:center; padding:32px 16px; color:var(--siet-muted);">
+                        No users found matching your filters.
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% include 'includes/pagination.html' %}
+</section>
+
+<!-- Edit Account & Role Modal -->
+<div id="adminEditModal" class="modal-overlay">
+    <div class="modal-box" style="max-width:520px;">
+        <div class="modal-header">
+            <h3 style="margin:0; color:var(--siet-green-900);">Edit Account &amp; Role: <span id="editTargetUsername"></span></h3>
+            <button type="button" class="modal-close" onclick="closeEditModal()" aria-label="Close">{% icon 'x' 18 %}</button>
+        </div>
+        <form id="adminEditForm" method="post" action="">
+            {% csrf_token %}
+            <div class="modal-body" style="padding:18px 20px;">
+                <div class="form-row" style="margin-bottom:12px;">
+                    <div class="field">
+                        <label for="edit_first_name">First Name</label>
+                        <input type="text" id="edit_first_name" name="first_name">
+                    </div>
+                    <div class="field">
+                        <label for="edit_last_name">Last Name</label>
+                        <input type="text" id="edit_last_name" name="last_name">
+                    </div>
+                </div>
+                <div class="field" style="margin-bottom:12px;">
+                    <label for="edit_email">College Email</label>
+                    <input type="email" id="edit_email" name="email">
+                </div>
+                <div class="form-row" style="margin-bottom:12px;">
+                    <div class="field">
+                        <label for="edit_role">Assigned Role *</label>
+                        <select id="edit_role" name="role" required>
+                            {% for value, label in role_choices %}
+                            <option value="{{ value }}">{{ label }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <div class="field">
+                        <label for="edit_account_type">Account Type</label>
+                        <select id="edit_account_type" name="account_type">
+                            {% for value, label in account_type_choices %}
+                            <option value="{{ value }}">{{ label }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                </div>
+                <div class="form-row">
+                    <div class="field">
+                        <label for="edit_department">Department</label>
+                        <input type="text" id="edit_department" name="department">
+                    </div>
+                    <div class="field">
+                        <label for="edit_phone">Phone Number</label>
+                        <input type="text" id="edit_phone" name="phone_number">
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="secondary-button" onclick="closeEditModal()">Cancel</button>
+                <button type="submit" class="primary-button">Save Changes</button>
             </div>
         </form>
-
-        <div class="user-filter-badge-bar">
-            <span>Showing <strong>{{ users|length }}</strong> of <strong>{{ total_count }}</strong> registered users</span>
-            {% if selected_role or selected_status or selected_group or search_query %}
-            <span>Filtered by:
-                {% if selected_role %}<strong>Role: {{ selected_role|title }}</strong> {% endif %}
-                {% if selected_status %}<strong>Status: {{ selected_status|title }}</strong> {% endif %}
-                {% if search_query %}<strong>Query: "{{ search_query }}"</strong> {% endif %}
-            </span>
-            {% endif %}
-        </div>
     </div>
+</div>
 
-    <!-- Users Table -->
-    <section class="panel">
-        <div class="table-responsive">
-            <table>
-                <thead>
-                    <tr>
-                        <th>Username</th>
-                        <th>Name</th>
-                        <th>Email</th>
-                        <th>Role</th>
-                        <th>Group / Assignments</th>
-                        <th>Status</th>
-                        <th>Actions</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {% for item in users %}
-                    <tr>
-                        <td>
-                            <strong>{{ item.username }}</strong>
-                            {% if item == request.user %}
-                            <small class="badge" style="background:#edf7ee; color:#1b5e20; font-size:10px; margin-top:2px;">You</small>
-                            {% endif %}
-                        </td>
-                        <td>{{ item.get_full_name|default:'-' }}</td>
-                        <td>{{ item.email|default:'-' }}</td>
-                        <td>
-                            <span class="badge {% if item.profile.role == 'admin' %}badge-admin{% elif item.profile.role == 'technician' %}badge-tech{% endif %}">
-                                {{ item.profile.get_role_display }}
-                            </span>
-                        </td>
-                        <td>
-                            {% if item.technician_groups.all %}
-                                {% for grp in item.technician_groups.all %}
-                                <span class="badge" style="background:#e8f4fd; color:#0d47a1; font-size:11px; margin:2px;">{{ grp.name }}</span>
-                                {% endfor %}
-                            {% elif item.profile.role == 'technician' %}
-                                <span class="muted" style="font-size:12px;">Unassigned Group</span>
-                            {% else %}
-                                <span class="muted" style="font-size:12px;">—</span>
-                            {% endif %}
-                        </td>
-                        <td>
-                            {% if item.profile.is_suspended %}
-                            <span class="status suspended">Suspended</span>
-                            {% else %}
-                            <span class="status active">Active</span>
-                            {% endif %}
-                        </td>
-                        <td>
-                            {% if item != user %}
-                            <div class="row-actions">
-                                {% if item.profile.is_suspended %}
-                                <form method="post" action="{% url 'accounts:admin_user_action' item.id 'activate' %}">
-                                    {% csrf_token %}
-                                    <button class="text-button" type="submit">Activate</button>
-                                </form>
-                                {% else %}
-                                <form method="post" action="{% url 'accounts:admin_user_action' item.id 'suspend' %}">
-                                    {% csrf_token %}
-                                    <button class="text-button" type="submit">Suspend</button>
-                                </form>
-                                {% endif %}
-                                <button class="text-button" type="button" onclick="openResetModal('{{ item.id }}', '{{ item.username }}')">Reset Pwd</button>
-                                <button class="text-button delete-button" type="button" onclick="openDeleteModal('{{ item.id }}', '{{ item.username|escapejs }}', '{{ item.profile.get_role_display|escapejs }}', {{ item.reported_tickets.count }}, {{ item.assigned_tickets.count }})">Delete</button>
-                            </div>
-                            {% else %}
-                            <span class="muted">Current admin</span>
-                            {% endif %}
-                        </td>
-                    </tr>
-                    {% empty %}
-                    <tr>
-                        <td colspan="7" style="text-align: center; padding: 36px 20px;">
-                            <div class="empty-state" style="align-items: center;">
-                                <strong style="font-size: 16px; color: #165c20;">No users found matching your filters</strong>
-                                <span>Try adjusting your search query, role selection, or status filters.</span>
-                                <a href="{% url 'accounts:admin_users' %}" class="primary-button" style="margin-top: 10px; text-decoration: none;">Clear All Filters</a>
-                            </div>
-                        </td>
-                    </tr>
-                    {% endfor %}
-                </tbody>
-            </table>
+<!-- Admin Password Reset Modal -->
+<div id="adminResetModal" class="modal-overlay">
+    <div class="modal-box">
+        <div class="modal-header">
+            <h3 style="margin:0;">Reset Account Password</h3>
+            <button type="button" class="modal-close" onclick="closeResetModal()" aria-label="Close">{% icon 'x' 18 %}</button>
         </div>
-        {% include 'includes/pagination.html' %}
-    </section>
-
-    <!-- Admin Password Reset Modal -->
-    <div id="adminResetModal" class="modal-overlay">
-        <div class="modal-box">
-            <div class="modal-header">
-                <h3>Reset User Password</h3>
-                <button type="button" class="modal-close" onclick="closeResetModal()">✕</button>
+        <form id="adminResetForm" method="post" action="">
+            {% csrf_token %}
+            <div class="modal-body" style="padding:18px 20px;">
+                <p style="margin:0 0 12px; font-size:14px;">Set a new password for <strong id="resetTargetUsername">User</strong>:</p>
+                <div class="field">
+                    <label for="id_admin_new_password">New Password *</label>
+                    <input type="password" name="new_password" id="id_admin_new_password" required minlength="8" placeholder="Enter at least 8 characters">
+                </div>
             </div>
-            <form id="adminResetForm" method="post" action="">
-                {% csrf_token %}
-                <div class="modal-body">
-                    <p style="margin-bottom: 14px; color: #475569; font-size: 13.5px;">
-                        Set a new password for <strong id="resetTargetUsername">User</strong>:
-                    </p>
-                    <div class="field">
-                        <label for="id_admin_new_password">New Password *</label>
-                        <input type="password" name="new_password" id="id_admin_new_password" required minlength="8" placeholder="Enter at least 8 characters">
-                    </div>
-                </div>
-                <div class="modal-footer">
-                    <button type="button" class="secondary-button" onclick="closeResetModal()">Cancel</button>
-                    <button type="submit" class="primary-button" style="background: #15803d;">Update Password</button>
-                </div>
-            </form>
-        </div>
-    </div>
-
-    <!-- Admin Permanent User Delete Modal -->
-    <div id="adminDeleteModal" class="modal-overlay">
-        <div class="modal-box" style="max-width: 520px;">
-            <div class="modal-header" style="border-bottom: 1px solid #fee2e2;">
-                <h3 style="color: #b91c1c; display: flex; align-items: center; gap: 8px;">
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#dc2626" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                        <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path>
-                        <line x1="12" y1="9" x2="12" y2="13"></line>
-                        <line x1="12" y1="17" x2="12.01" y2="17"></line>
-                    </svg>
-                    <span>Delete User Permanently</span>
-                </h3>
-                <button type="button" class="modal-close" onclick="closeDeleteModal()">✕</button>
+            <div class="modal-footer">
+                <button type="button" class="secondary-button" onclick="closeResetModal()">Cancel</button>
+                <button type="submit" class="primary-button">Update Password</button>
             </div>
-            <form id="adminDeleteForm" method="post" action="">
-                {% csrf_token %}
-                <div class="modal-body" style="padding: 20px;">
-                    <div style="background: #fef2f2; border: 1px solid #fecaca; border-radius: 8px; padding: 14px; margin-bottom: 18px;">
-                        <p style="margin: 0 0 6px 0; color: #991b1b; font-size: 14px;">
-                            You are about to permanently delete user account: <strong id="deleteTargetUsername" style="font-size: 15px;"></strong> (<span id="deleteTargetRole"></span>)
-                        </p>
-                        <div id="deleteTargetStats" style="color: #b91c1c; font-size: 13px;"></div>
-                    </div>
-
-                    <p style="font-size: 13.5px; font-weight: 600; color: #1e293b; margin-bottom: 10px;">
-                        Choose how to handle tickets associated with this user:
-                    </p>
-
-                    <div style="display: flex; flex-direction: column; gap: 12px; margin-bottom: 16px;">
-                        <!-- Option 1: Archive (Default & Recommended) -->
-                        <label style="display: flex; align-items: flex-start; gap: 10px; padding: 12px; border: 2px solid #15803d; border-radius: 8px; background: #f0fdf4; cursor: pointer;">
-                            <input type="radio" name="delete_mode" value="archive" checked style="margin-top: 3px;">
-                            <div>
-                                <strong style="color: #15803d; display: block; font-size: 14px;">Archive & Retain Tickets (Recommended)</strong>
-                                <span style="font-size: 12.5px; color: #475569; display: block; margin-top: 2px;">
-                                    Permanently deletes the user account, but reassigns tickets and comments to <strong>[Deleted User]</strong> so historical audit records and metrics are preserved.
-                                </span>
-                            </div>
-                        </label>
-
-                        <!-- Option 2: Complete Purge -->
-                        <label style="display: flex; align-items: flex-start; gap: 10px; padding: 12px; border: 1px solid #cbd5e1; border-radius: 8px; background: #ffffff; cursor: pointer;">
-                            <input type="radio" name="delete_mode" value="purge" style="margin-top: 3px;">
-                            <div>
-                                <strong style="color: #b91c1c; display: block; font-size: 14px;">Complete Purge (Erase Tickets & User)</strong>
-                                <span style="font-size: 12.5px; color: #64748b; display: block; margin-top: 2px;">
-                                    Permanently deletes the user AND completely erases all tickets and comments created by this user from the system.
-                                </span>
-                            </div>
-                        </label>
-                    </div>
-
-                    <p style="font-size: 12px; color: #64748b; margin: 0;">
-                        ℹ️ Note: If this user was an assigned technician, any tickets assigned to them will be safely unassigned back to the support queue.
-                    </p>
-                </div>
-                <div class="modal-footer" style="background: #f8fafc; border-top: 1px solid #e2e8f0; padding: 12px 20px; display: flex; justify-content: flex-end; gap: 10px;">
-                    <button type="button" class="secondary-button" onclick="closeDeleteModal()">Cancel</button>
-                    <button type="submit" class="primary-button" style="background: #dc2626; color: white; border: none;">Permanently Delete User</button>
-                </div>
-            </form>
-        </div>
+        </form>
     </div>
+</div>
 
-</main>
+<!-- Admin Permanent User Delete Modal -->
+<div id="adminDeleteModal" class="modal-overlay">
+    <div class="modal-box" style="max-width:520px;">
+        <div class="modal-header" style="border-bottom:1px solid #fee2e2;">
+            <h3 style="color:#b91c1c; display:flex; align-items:center; gap:8px; margin:0;">
+                {% icon 'alert' 18 %}
+                <span>Delete User Permanently</span>
+            </h3>
+            <button type="button" class="modal-close" onclick="closeDeleteModal()" aria-label="Close">{% icon 'x' 18 %}</button>
+        </div>
+        <form id="adminDeleteForm" method="post" action="">
+            {% csrf_token %}
+            <div class="modal-body" style="padding:20px;">
+                <div style="background:#fef2f2; border:1px solid #fecaca; border-radius:8px; padding:14px; margin-bottom:16px;">
+                    <p style="margin:0 0 6px; color:#991b1b; font-size:14px;">
+                        Permanently delete user: <strong id="deleteTargetUsername"></strong> (<span id="deleteTargetRole"></span>)
+                    </p>
+                    <div id="deleteTargetStats" style="color:#b91c1c; font-size:13px;"></div>
+                </div>
+                <div style="display:flex; flex-direction:column; gap:10px; margin-bottom:14px;">
+                    <label style="display:flex; align-items:flex-start; gap:10px; padding:12px; border:2px solid #15803d; border-radius:8px; background:#f0fdf4; cursor:pointer;">
+                        <input type="radio" name="delete_mode" value="archive" checked style="margin-top:3px;">
+                        <div>
+                            <strong style="color:#15803d; display:block; font-size:14px;">Archive &amp; Retain Tickets (Recommended)</strong>
+                            <span style="font-size:12.5px; color:#475569;">Reassigns tickets and comments to [Deleted User] so audit history stays intact.</span>
+                        </div>
+                    </label>
+                    <label style="display:flex; align-items:flex-start; gap:10px; padding:12px; border:1px solid #cbd5e1; border-radius:8px; background:#ffffff; cursor:pointer;">
+                        <input type="radio" name="delete_mode" value="purge" style="margin-top:3px;">
+                        <div>
+                            <strong style="color:#b91c1c; display:block; font-size:14px;">Complete Purge (Erase Tickets &amp; User)</strong>
+                            <span style="font-size:12.5px; color:#64748b;">Deletes the user and permanently erases tickets created by them.</span>
+                        </div>
+                    </label>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="secondary-button" onclick="closeDeleteModal()">Cancel</button>
+                <button type="submit" class="primary-button" style="background:#dc2626;">Permanently Delete</button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
 <script>
+    function openEditUserModal(id, username, fn, ln, email, dept, phone, role, acctType) {
+        document.getElementById('adminEditForm').action = '/accounts/admin/users/' + id + '/edit_user/';
+        document.getElementById('editTargetUsername').textContent = username;
+        document.getElementById('edit_first_name').value = fn || '';
+        document.getElementById('edit_last_name').value = ln || '';
+        document.getElementById('edit_email').value = email || '';
+        document.getElementById('edit_department').value = dept || '';
+        document.getElementById('edit_phone').value = phone || '';
+        document.getElementById('edit_role').value = role || 'normal_user';
+        document.getElementById('edit_account_type').value = acctType || 'student';
+        document.getElementById('adminEditModal').classList.add('open');
+    }
+    function closeEditModal() { document.getElementById('adminEditModal').classList.remove('open'); }
     function openResetModal(userId, username) {
-        const modal = document.getElementById('adminResetModal');
-        const form = document.getElementById('adminResetForm');
-        const nameSpan = document.getElementById('resetTargetUsername');
-        if (modal && form && nameSpan) {
-            form.action = `/accounts/admin/users/${userId}/reset_password/`;
-            nameSpan.textContent = username;
-            modal.classList.add('open');
-        }
+        document.getElementById('adminResetForm').action = '/accounts/admin/users/' + userId + '/reset_password/';
+        document.getElementById('resetTargetUsername').textContent = username;
+        document.getElementById('adminResetModal').classList.add('open');
     }
-    function closeResetModal() {
-        const modal = document.getElementById('adminResetModal');
-        if (modal) modal.classList.remove('open');
-    }
-
+    function closeResetModal() { document.getElementById('adminResetModal').classList.remove('open'); }
     function openDeleteModal(userId, username, role, reportedCount, assignedCount) {
-        const modal = document.getElementById('adminDeleteModal');
-        const form = document.getElementById('adminDeleteForm');
-        const nameSpan = document.getElementById('deleteTargetUsername');
-        const roleSpan = document.getElementById('deleteTargetRole');
-        const statsDiv = document.getElementById('deleteTargetStats');
-        if (modal && form && nameSpan) {
-            form.action = `/accounts/admin/users/${userId}/delete/`;
-            nameSpan.textContent = username;
-            if (roleSpan) roleSpan.textContent = role;
-            if (statsDiv) {
-                let statsText = [];
-                if (reportedCount > 0) statsText.push(`${reportedCount} reported ticket(s)`);
-                if (assignedCount > 0) statsText.push(`${assignedCount} assigned ticket(s)`);
-                statsDiv.textContent = statsText.length ? `Associated records: ${statsText.join(', ')}.` : 'No associated tickets found.';
-            }
-            modal.classList.add('open');
-        }
+        document.getElementById('adminDeleteForm').action = '/accounts/admin/users/' + userId + '/delete/';
+        document.getElementById('deleteTargetUsername').textContent = username;
+        document.getElementById('deleteTargetRole').textContent = role;
+        var parts = [];
+        if (reportedCount > 0) parts.push(reportedCount + ' reported ticket(s)');
+        if (assignedCount > 0) parts.push(assignedCount + ' assigned ticket(s)');
+        document.getElementById('deleteTargetStats').textContent = parts.length ? 'Associated: ' + parts.join(', ') + '.' : 'No associated tickets.';
+        document.getElementById('adminDeleteModal').classList.add('open');
     }
-    function closeDeleteModal() {
-        const modal = document.getElementById('adminDeleteModal');
-        if (modal) modal.classList.remove('open');
-    }
-
-    window.addEventListener('click', function(e) {
-        const resetModal = document.getElementById('adminResetModal');
-        if (e.target === resetModal) closeResetModal();
-        const deleteModal = document.getElementById('adminDeleteModal');
-        if (e.target === deleteModal) closeDeleteModal();
+    function closeDeleteModal() { document.getElementById('adminDeleteModal').classList.remove('open'); }
+    window.addEventListener('click', function (e) {
+        if (e.target.id === 'adminEditModal') closeEditModal();
+        if (e.target.id === 'adminResetModal') closeResetModal();
+        if (e.target.id === 'adminDeleteModal') closeDeleteModal();
     });
 </script>
-<script src="{% static 'js/mobile_nav.js' %}?v=4.0"></script>
-</body>
-</html>
+{% endblock %}

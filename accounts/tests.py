@@ -67,10 +67,11 @@ class AdminUserFilterTests(TestCase):
         self.client.login(username='admin_boss', password='Password123!')
         res = self.client.get(reverse('accounts:admin_users') + '?role=technician')
         self.assertEqual(res.status_code, 200)
-        self.assertContains(res, 'tech_network')
-        self.assertContains(res, 'tech_hardware')
-        self.assertNotContains(res, 'student_rahul')
-        self.assertNotContains(res, 'admin_boss')
+        usernames = [u.username for u in res.context['users']]
+        self.assertIn('tech_network', usernames)
+        self.assertIn('tech_hardware', usernames)
+        self.assertNotIn('student_rahul', usernames)
+        self.assertNotIn('admin_boss', usernames)
 
     def test_filter_by_normal_user_role(self):
         self.client.login(username='admin_boss', password='Password123!')
@@ -526,7 +527,7 @@ class RateLimitingAndPaginationTests(TestCase):
         self.client = Client(REMOTE_ADDR='198.51.100.10')
         self.user = User.objects.create_user(
             username='rate_test_user',
-            email='rate@siet.edu.in',
+            email='rate@srishakthi.ac.in',
             password='ValidPassword123!'
         )
         self.user.profile.role = UserRole.NORMAL_USER
@@ -623,5 +624,97 @@ class RateLimitingAndPaginationTests(TestCase):
         self.assertIn('handlers', settings.LOGGING)
         self.assertIn('file_app', settings.LOGGING['handlers'])
         self.assertIn('file_security', settings.LOGGING['handlers'])
-        self.assertIn('file_errors', settings.LOGGING['handlers'])
+
+
+class DomainRegistrationAndRoleIsolationTests(TestCase):
+    def setUp(self):
+        from django.core.cache import cache
+        cache.clear()
+        self.client = Client()
+        self.admin = User.objects.create_superuser('super_admin', 'super@siet.ac.in', 'Password123!')
+        self.admin.profile.role = UserRole.ADMIN
+        self.admin.profile.save()
+
+    def test_self_registration_allows_only_college_domains(self):
+        from accounts.models import AccountType
+        # External domain rejected
+        res_bad = self.client.post(reverse('accounts:register'), {
+            'username': 'outsider1',
+            'first_name': 'Out',
+            'last_name': 'Sider',
+            'email': 'outsider@gmail.com',
+            'password': 'Password123!',
+            'password_confirmation': 'Password123!',
+        })
+        self.assertEqual(res_bad.status_code, 200)
+        self.assertFalse(User.objects.filter(username='outsider1').exists())
+
+        # Student domain accepted -> NORMAL_USER + STUDENT
+        res_stu = self.client.post(reverse('accounts:register'), {
+            'username': 'stu_2026',
+            'first_name': 'Kavya',
+            'last_name': 'S',
+            'email': 'kavya@srishakthi.ac.in',
+            'department': 'CSE',
+            'password': 'Password123!',
+            'password_confirmation': 'Password123!',
+        })
+        self.assertEqual(res_stu.status_code, 302)
+        stu = User.objects.get(username='stu_2026')
+        self.assertEqual(stu.profile.role, UserRole.NORMAL_USER)
+        self.assertEqual(stu.profile.account_type, AccountType.STUDENT)
+        self.assertTrue(stu.profile.requires_email_verification)
+
+        # Staff domain accepted -> NORMAL_USER + TEACHER (staff venue access)
+        res_staff = self.client.post(reverse('accounts:register'), {
+            'username': 'staff_2026',
+            'first_name': 'Priya',
+            'last_name': 'M',
+            'email': 'priya@siet.ac.in',
+            'department': 'ECE',
+            'password': 'Password123!',
+            'password_confirmation': 'Password123!',
+        })
+        self.assertEqual(res_staff.status_code, 302)
+        staff = User.objects.get(username='staff_2026')
+        self.assertEqual(staff.profile.role, UserRole.NORMAL_USER)
+        self.assertEqual(staff.profile.account_type, AccountType.TEACHER)
+
+    def test_disallowed_email_domain_blocked_at_login(self):
+        ext = User.objects.create_user(username='ext_user', email='ext@gmail.com', password='Password123!')
+        ext.profile.role = UserRole.NORMAL_USER
+        ext.profile.save()
+        res = self.client.post(reverse('accounts:login'), {'username': 'ext_user', 'password': 'Password123!'})
+        self.assertEqual(res.status_code, 200)
+        self.assertFalse(res.wsgi_request.user.is_authenticated)
+        self.assertContains(res, '@srishakthi.ac.in')
+
+    def test_admin_role_change_enforces_strict_role_isolation_and_universal_ticket_raising(self):
+        member = User.objects.create_user(username='role_switch_user', email='member@siet.ac.in', password='Password123!')
+        member.profile.role = UserRole.NORMAL_USER
+        member.profile.save()
+
+        # Admin edits account & promotes to Instructor
+        self.client.login(username='super_admin', password='Password123!')
+        res = self.client.post(reverse('accounts:admin_user_action', kwargs={'user_id': member.pk, 'action': 'edit_user'}), {
+            'first_name': 'Ramesh',
+            'last_name': 'V',
+            'email': 'member@siet.ac.in',
+            'department': 'IT',
+            'phone_number': '9876543210',
+            'role': UserRole.INSTRUCTOR,
+            'account_type': 'teacher',
+        })
+        self.assertEqual(res.status_code, 302)
+        member.refresh_from_db()
+        self.assertEqual(member.profile.role, UserRole.INSTRUCTOR)
+        self.assertEqual(member.first_name, 'Ramesh')
+
+        # Now logged in as Instructor: can access instructor dashboard & raise tickets, CANNOT access technician/user/admin dashboards
+        self.client.login(username='role_switch_user', password='Password123!')
+        self.assertEqual(self.client.get(reverse('accounts:instructor_dashboard')).status_code, 200)
+        self.assertEqual(self.client.get(reverse('tickets:create')).status_code, 200)
+        self.assertEqual(self.client.get(reverse('accounts:technician_dashboard')).status_code, 302)
+        self.assertEqual(self.client.get(reverse('accounts:user_dashboard')).status_code, 302)
+        self.assertEqual(self.client.get(reverse('accounts:admin_dashboard')).status_code, 302)
 

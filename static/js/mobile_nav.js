@@ -46,6 +46,29 @@ window.toggleNotifDropdown = function (e) {
     }
 };
 
+// Global mobile sidebar profile dropdown toggle function
+window.toggleSidebarProfile = function (e) {
+    if (e) {
+        if (typeof e.preventDefault === 'function') e.preventDefault();
+        if (typeof e.stopPropagation === 'function') e.stopPropagation();
+    }
+    const menu = document.getElementById('sidebarUserMenu');
+    const wrap = document.getElementById('sidebarUserWrap');
+    const btn = document.getElementById('sidebarUserBtn');
+    if (menu) {
+        const isOpen = menu.style.display === 'flex' || (wrap && wrap.classList.contains('open'));
+        if (isOpen) {
+            menu.style.display = 'none';
+            if (wrap) wrap.classList.remove('open');
+            if (btn) btn.setAttribute('aria-expanded', 'false');
+        } else {
+            menu.style.display = 'flex';
+            if (wrap) wrap.classList.add('open');
+            if (btn) btn.setAttribute('aria-expanded', 'true');
+        }
+    }
+};
+
 // Global mobile sidebar notifications toggle function
 window.toggleSidebarNotifs = function (e) {
     if (e) {
