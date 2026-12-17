@@ -35,9 +35,3 @@ A campus IT helpdesk, issue ticketing, and classroom venue booking web applicati
 | **Administrator** | Full oversight and control over users, roles, categories, locations, dynamic forms, SMTP settings, daily reports, and all tickets. |
 
 ---
-
-## Useful Commands
-
-- **Process outgoing email queue:** `python manage.py send_queued_emails`
-- **Send daily reports:** `python manage.py send_daily_report --period morning --send-now` (or `--period evening`)
-- **Run test suite:** `python manage.py test accounts tickets bookings reports`
