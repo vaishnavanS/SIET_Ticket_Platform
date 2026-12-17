@@ -482,18 +482,22 @@ class FormBuilderTests(TestCase):
         self.assertEqual(answers['Other Issue Details'], 'Port light on wall plate is off')
 
     def test_file_attachment_upload_and_admin_visibility(self):
+        import io
+        from PIL import Image
         from django.core.files.uploadedfile import SimpleUploadedFile
         user = User.objects.create_user(username='file_student', password='Password123!')
         self.client.login(username='file_student', password='Password123!')
 
-        fake_img = SimpleUploadedFile("screenshot.jpg", b"fake image bytes", content_type="image/jpeg")
+        buf = io.BytesIO()
+        Image.new('RGB', (8, 8), color=(30, 120, 40)).save(buf, format='JPEG')
+        valid_img = SimpleUploadedFile("screenshot.jpg", buf.getvalue(), content_type="image/jpeg")
         post_data = {
             'title': 'Projector flickering with photo proof',
             'facing_issue_in': ['Network Issue'],
             'problem_description': 'Screen turns magenta intermittently.',
             'urgency': TicketUrgency.MEDIUM,
             'location': 'Seminar Hall A',
-            'attachment': fake_img,
+            'attachment': valid_img,
         }
 
         res = self.client.post(reverse('tickets:create'), post_data)
@@ -716,8 +720,12 @@ class SecurityAndConcurrencyTests(TestCase):
             comment.clean()
 
     def test_comment_attachment_accepts_valid_extensions(self):
-        """Comment attachment should allow safe images and documents"""
-        good_img = SimpleUploadedFile("screenshot.png", b"fake image bytes", content_type="image/png")
+        """Comment attachment should allow genuine verified raster images"""
+        import io
+        from PIL import Image
+        buf = io.BytesIO()
+        Image.new('RGB', (4, 4), color=(10, 90, 20)).save(buf, format='PNG')
+        good_img = SimpleUploadedFile("screenshot.png", buf.getvalue(), content_type="image/png")
         comment = TicketComment(
             ticket=self.ticket,
             author=self.user,
@@ -1433,7 +1441,16 @@ class FourRoleWorkflowPrivacyAndReopenTests(TestCase):
         self.assertContains(adm_detail, 'Suresh Incharge')
         self.assertContains(adm_detail, 'Karthik Technician')
 
-        # 7. Reporter finally confirms & closes ticket
+        # 7. Technician re-resolves after reopen, then Reporter confirms & closes ticket
+        self.client.login(username='net_field_tech', password='Password123!')
+        re_resolve = self.client.post(reverse('tickets:update_status', kwargs={'pk': ticket.pk}), {
+            'status': TicketStatus.RESOLVED,
+            'comment': 'Swapped PoE switch port; verified stable for 30 minutes',
+        })
+        self.assertEqual(re_resolve.status_code, 302)
+        ticket.refresh_from_db()
+        self.assertEqual(ticket.status, TicketStatus.RESOLVED)
+
         self.client.login(username='secret_student_99', password='Password123!')
         close_res = self.client.post(reverse('tickets:confirm_resolution', kwargs={'pk': ticket.pk}), {
             'action': 'confirm_close',
@@ -1615,6 +1632,337 @@ class FourRoleWorkflowPrivacyAndReopenTests(TestCase):
         recalculate_category_priority(self.category)
         t1.refresh_from_db()
         self.assertEqual(t1.urgency, TicketUrgency.LOW)
+
+
+def _valid_png_upload(filename='proof.png'):
+    import io
+    from PIL import Image
+    buf = io.BytesIO()
+    Image.new('RGB', (8, 8), color=(20, 100, 40)).save(buf, format='PNG')
+    return SimpleUploadedFile(filename, buf.getvalue(), content_type='image/png')
+
+
+@override_settings(EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend')
+class SecurityAuditTicketsTests(TestCase):
+    """Regression suite covering Critical & High security, privacy, XSS, and state-machine fixes in tickets."""
+
+    def setUp(self):
+        from django.core.cache import cache
+        cache.clear()
+        self.client = Client()
+
+        self.admin = User.objects.create_superuser('audit_admin', 'audit.admin@siet.ac.in', 'AdminPass123!')
+        self.admin.profile.role = UserRole.ADMIN
+        self.admin.profile.save()
+
+        self.instructor = User.objects.create_user('audit_inst', 'audit.inst@siet.ac.in', 'InstPass123!')
+        self.instructor.profile.role = UserRole.INSTRUCTOR
+        self.instructor.profile.save()
+
+        self.tech = User.objects.create_user('audit_tech', 'audit.tech@siet.ac.in', 'TechPass123!')
+        self.tech.profile.role = UserRole.TECHNICIAN
+        self.tech.profile.save()
+
+        self.reporter = User.objects.create_user('audit_rep', 'audit.rep@srishakthi.ac.in', 'RepPass123!')
+        self.reporter.profile.role = UserRole.NORMAL_USER
+        self.reporter.profile.save()
+
+        self.outsider = User.objects.create_user('audit_other', 'audit.other@srishakthi.ac.in', 'OtherPass123!')
+        self.outsider.profile.role = UserRole.NORMAL_USER
+        self.outsider.profile.save()
+
+        self.category = Category.objects.create(name='Audit Network', incharge_instructor=self.instructor)
+
+    def test_fake_image_bytes_disguised_as_jpg_rejected(self):
+        self.client.login(username='audit_rep', password='RepPass123!')
+        spoofed = SimpleUploadedFile('spoofed.jpg', b'not a real jpeg payload', content_type='image/jpeg')
+        res = self.client.post(reverse('tickets:create'), {
+            'title': 'Spoofed upload test',
+            'category': self.category.pk,
+            'location': 'Block A',
+            'attachment': spoofed,
+        })
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(Ticket.objects.filter(reporter=self.reporter).count(), 0)
+
+    def test_attachment_stored_with_uuid_and_protected_download_enforces_rbac(self):
+        ticket = Ticket.objects.create(
+            title='Private Evidence Ticket',
+            description='Contains screenshot',
+            category=self.category,
+            reporter=self.reporter,
+            assigned_instructor=self.instructor,
+            assigned_technician=self.tech,
+            location='Lab 1',
+            attachment=_valid_png_upload('secret_rollno_22cs099.png'),
+        )
+        # Original filename containing PII must NOT be preserved in storage path
+        self.assertNotIn('secret_rollno_22cs099', ticket.attachment.name)
+
+        dl_url = reverse('tickets:ticket_attachment', kwargs={'pk': ticket.pk})
+
+        # Unauthenticated blocked
+        self.assertEqual(self.client.get(dl_url).status_code, 302)
+
+        # Unrelated student gets 403 Forbidden
+        self.client.login(username='audit_other', password='OtherPass123!')
+        self.assertEqual(self.client.get(dl_url).status_code, 403)
+
+        # Reporter gets 200 with strict defensive headers
+        self.client.login(username='audit_rep', password='RepPass123!')
+        res = self.client.get(dl_url)
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res['X-Content-Type-Options'], 'nosniff')
+        self.assertIn('attachment;', res['Content-Disposition'])
+        self.assertNotIn('secret_rollno_22cs099', res['Content-Disposition'])
+        self.assertEqual(res['Cache-Control'], 'private, no-store')
+        res.close()
+
+    @override_settings(USE_X_ACCEL_REDIRECT=True, X_ACCEL_REDIRECT_PREFIX='/protected-media')
+    def test_attachment_x_accel_redirect_header_when_enabled(self):
+        ticket = Ticket.objects.create(
+            title='X-Accel Ticket',
+            description='Check Nginx header',
+            category=self.category,
+            reporter=self.reporter,
+            location='Lab 2',
+            attachment=_valid_png_upload('accel.png'),
+        )
+        self.client.login(username='audit_rep', password='RepPass123!')
+        res = self.client.get(reverse('tickets:ticket_attachment', kwargs={'pk': ticket.pk}))
+        self.assertEqual(res.status_code, 200)
+        self.assertTrue(res['X-Accel-Redirect'].startswith('/protected-media/'))
+
+    def test_seed_glpi_workflow_does_not_create_default_superuser(self):
+        from django.core.management import call_command
+        call_command('seed_glpi_workflow')
+        self.assertFalse(User.objects.filter(username='admin').exists())
+
+    def test_ticket_state_machine_blocks_invalid_transitions_and_demoted_tech(self):
+        ticket = Ticket.objects.create(
+            title='State Machine Ticket',
+            description='Initial',
+            category=self.category,
+            reporter=self.reporter,
+            assigned_instructor=self.instructor,
+            assigned_technician=self.tech,
+            status=TicketStatus.OPEN,
+            location='Lab 1',
+        )
+
+        # Reporter CANNOT confirm_close an OPEN ticket
+        self.client.login(username='audit_rep', password='RepPass123!')
+        self.client.post(reverse('tickets:confirm_resolution', kwargs={'pk': ticket.pk}), {'action': 'confirm_close'})
+        ticket.refresh_from_db()
+        self.assertEqual(ticket.status, TicketStatus.OPEN)
+
+        # Tech marks RESOLVED -> Reporter closes -> Tech CANNOT modify CLOSED ticket
+        self.client.login(username='audit_tech', password='TechPass123!')
+        self.client.post(reverse('tickets:update_status', kwargs={'pk': ticket.pk}), {'status': TicketStatus.RESOLVED})
+        ticket.refresh_from_db()
+        self.assertEqual(ticket.status, TicketStatus.RESOLVED)
+        self.assertIsNotNone(ticket.resolved_at)
+
+        self.client.login(username='audit_rep', password='RepPass123!')
+        self.client.post(reverse('tickets:confirm_resolution', kwargs={'pk': ticket.pk}), {'action': 'confirm_close'})
+        ticket.refresh_from_db()
+        self.assertEqual(ticket.status, TicketStatus.CLOSED)
+        self.assertIsNotNone(ticket.closed_at)
+
+        # Reporter CANNOT reopen an already CLOSED ticket
+        self.client.post(reverse('tickets:confirm_resolution', kwargs={'pk': ticket.pk}), {
+            'action': 'reopen',
+            'reopen_reason': 'Trying to reopen closed',
+        })
+        ticket.refresh_from_db()
+        self.assertEqual(ticket.status, TicketStatus.CLOSED)
+
+        # Technician CANNOT reopen or transition a CLOSED ticket
+        self.client.login(username='audit_tech', password='TechPass123!')
+        self.client.post(reverse('tickets:update_status', kwargs={'pk': ticket.pk}), {'status': TicketStatus.IN_PROGRESS})
+        ticket.refresh_from_db()
+        self.assertEqual(ticket.status, TicketStatus.CLOSED)
+
+        # Demoted technician CANNOT update an active ticket still referencing them
+        open_ticket = Ticket.objects.create(
+            title='Demoted Tech Ticket',
+            description='Check demotion',
+            category=self.category,
+            reporter=self.reporter,
+            assigned_technician=self.tech,
+            status=TicketStatus.IN_PROGRESS,
+            location='Lab 1',
+        )
+        self.tech.profile.role = UserRole.NORMAL_USER
+        self.tech.profile.save()
+        self.client.post(reverse('tickets:update_status', kwargs={'pk': open_ticket.pk}), {'status': TicketStatus.RESOLVED})
+        open_ticket.refresh_from_db()
+        self.assertEqual(open_ticket.status, TicketStatus.IN_PROGRESS)
+
+    def test_ticket_edit_history_masks_staff_usernames_from_reporter(self):
+        ticket = Ticket.objects.create(
+            title='Privacy History Ticket',
+            description='Check masking',
+            category=self.category,
+            reporter=self.reporter,
+            location='Lab 3',
+        )
+        self.client.login(username='audit_admin', password='AdminPass123!')
+        self.client.post(reverse('tickets:edit', kwargs={'pk': ticket.pk}), {
+            'title': 'Privacy History Ticket',
+            'description': 'Check masking',
+            'category': self.category.pk,
+            'urgency': TicketUrgency.MEDIUM,
+            'location': 'Lab 3',
+            'status': TicketStatus.IN_PROGRESS,
+            'assigned_instructor': self.instructor.pk,
+            'assigned_technician': self.tech.pk,
+        })
+
+        # Reporter viewing ticket detail must NEVER see technician or instructor usernames in audit history
+        self.client.login(username='audit_rep', password='RepPass123!')
+        res = self.client.get(reverse('tickets:detail', kwargs={'pk': ticket.pk}))
+        self.assertEqual(res.status_code, 200)
+        self.assertNotContains(res, 'audit_tech')
+        self.assertNotContains(res, 'audit_inst')
+
+    def test_admin_manual_urgency_override_locked_and_optimistic_lock(self):
+        from tickets.services import recalculate_category_priority
+        ticket = Ticket.objects.create(
+            title='Manual Priority Ticket',
+            description='Critical VIP room',
+            category=self.category,
+            reporter=self.reporter,
+            urgency=TicketUrgency.LOW,
+            location='Seminar Hall',
+        )
+        self.client.login(username='audit_admin', password='AdminPass123!')
+
+        # Stale expected_updated_at must reject overwrite
+        stale_res = self.client.post(reverse('tickets:edit', kwargs={'pk': ticket.pk}), {
+            'expected_updated_at': '2000-01-01T00:00:00+00:00',
+            'title': 'Stale Overwrite Attempt',
+            'description': 'Critical VIP room',
+            'category': self.category.pk,
+            'urgency': TicketUrgency.CRITICAL,
+            'location': 'Seminar Hall',
+            'status': TicketStatus.OPEN,
+        })
+        self.assertEqual(stale_res.status_code, 302)
+        ticket.refresh_from_db()
+        self.assertEqual(ticket.title, 'Manual Priority Ticket')
+
+        # Valid admin override locks urgency against automatic downgrade
+        ok_res = self.client.post(reverse('tickets:edit', kwargs={'pk': ticket.pk}), {
+            'expected_updated_at': ticket.updated_at.isoformat(),
+            'title': 'Manual Priority Ticket',
+            'description': 'Critical VIP room',
+            'category': self.category.pk,
+            'urgency': TicketUrgency.CRITICAL,
+            'location': 'Seminar Hall',
+            'status': TicketStatus.OPEN,
+        })
+        self.assertEqual(ok_res.status_code, 302)
+        ticket.refresh_from_db()
+        self.assertTrue(ticket.is_urgency_locked)
+        self.assertEqual(ticket.urgency, TicketUrgency.CRITICAL)
+
+        recalculate_category_priority(self.category)
+        ticket.refresh_from_db()
+        self.assertEqual(ticket.urgency, TicketUrgency.CRITICAL)
+
+    def test_ticket_bulk_queryset_delete_raises_permission_denied(self):
+        from django.core.exceptions import PermissionDenied
+        Ticket.objects.create(title='Immutable Ticket', category=self.category, reporter=self.reporter, location='Lab 1')
+        with self.assertRaises(PermissionDenied):
+            Ticket.objects.all().delete()
+
+    def test_open_redirect_blocked_on_allocate_and_notifications_clear(self):
+        ticket = Ticket.objects.create(
+            title='Redirect Guard Ticket',
+            category=self.category,
+            reporter=self.reporter,
+            assigned_instructor=self.instructor,
+            location='Lab 1',
+        )
+        self.client.login(username='audit_inst', password='InstPass123!')
+        res = self.client.post(reverse('tickets:allocate_technician', kwargs={'pk': ticket.pk}), {
+            'technician': self.tech.pk,
+            'next': '//evil.example.com/phish',
+        })
+        self.assertEqual(res.status_code, 302)
+        self.assertNotIn('evil.example.com', res.url)
+
+        res_notif = self.client.post(
+            reverse('tickets:notifications_clear'),
+            HTTP_REFERER='https://evil.example.com/phish',
+        )
+        self.assertEqual(res_notif.status_code, 302)
+        self.assertNotIn('evil.example.com', res_notif.url)
+
+    def test_xss_escaping_in_ticket_create_form_builder_and_admin_solutions(self):
+        Category.objects.create(name='Net </script><tag>', description='Test escaping')
+        SolutionArticle.objects.create(
+            title="Wi-Fi 'quoted' guide",
+            summary='Summary',
+            solution_steps='Step 1',
+            is_active=True,
+        )
+
+        self.client.login(username='audit_admin', password='AdminPass123!')
+        res_create = self.client.get(reverse('tickets:create'))
+        self.assertEqual(res_create.status_code, 200)
+        # json_script safely unicode-escapes '</script>' as '\u003C/script\u003E'
+        self.assertNotContains(res_create, '</script><tag>')
+
+        res_sol = self.client.get(reverse('tickets:admin_solutions'))
+        self.assertEqual(res_sol.status_code, 200)
+        # escapejs encodes single quote as \u0027 so inline confirm() cannot break out
+        self.assertContains(res_sol, '\\u0027quoted\\u0027')
+
+    def test_conditional_dynamic_field_hidden_values_stripped_and_idempotency(self):
+        from tickets.models import IssueFormField
+        IssueFormField.objects.create(
+            label='Primary Choice',
+            field_key='primary_choice',
+            field_type='radio',
+            options=['Alpha', 'Beta'],
+            condition_type='always',
+            is_active=True,
+            order=1,
+        )
+        IssueFormField.objects.create(
+            label='Beta Only Secret',
+            field_key='beta_only',
+            field_type='text',
+            condition_type='visible_if',
+            condition_field_key='primary_choice',
+            condition_operator='equals',
+            condition_value='Beta',
+            is_active=True,
+            order=2,
+        )
+
+        self.client.login(username='audit_rep', password='RepPass123!')
+        idem_key = 'fixed-test-idempotency-uuid-001'
+        payload = {
+            'idempotency_key': idem_key,
+            'category': self.category.pk,
+            'title': 'Conditional Test',
+            'location': 'Lab 1',
+            'primary_choice': 'Alpha',
+            'beta_only': 'Injected Hidden Answer',
+        }
+        res1 = self.client.post(reverse('tickets:create'), payload)
+        self.assertEqual(res1.status_code, 302)
+        # Second submit with identical idempotency key must NOT create a duplicate ticket
+        res2 = self.client.post(reverse('tickets:create'), payload)
+        self.assertEqual(res2.status_code, 302)
+
+        tickets = Ticket.objects.filter(reporter=self.reporter, title='Conditional Test')
+        self.assertEqual(tickets.count(), 1)
+        self.assertNotIn('Beta Only Secret', tickets.first().custom_answers)
+
 
 
 

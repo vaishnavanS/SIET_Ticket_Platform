@@ -5,7 +5,15 @@ from accounts.models import TechnicianGroup
 class Command(BaseCommand):
     help = 'Seeds initial GLPI dynamic questions, routing rules, technician groups, and service catalog items'
 
+    def add_arguments(self, parser):
+        parser.add_argument(
+            '--with-demo-users',
+            action='store_true',
+            help='Create local development demo accounts (ONLY allowed when DEBUG=True).',
+        )
+
     def handle(self, *args, **options):
+        from django.conf import settings
         self.stdout.write('Seeding GLPI Dynamic Workflow & Routing...')
 
         # 1. Technician Groups
@@ -362,7 +370,7 @@ class Command(BaseCommand):
                 'target_category': SolutionArticle.TargetCategory.SEB,
                 'summary': "Safe Exam Browser displays a red warning screen and blocks exam launch due to active background processes.",
                 'symptoms': "Red screen appears with message naming a running app (Discord.exe, Teams.exe, Zoom.exe, TeamViewer.exe, AnyDesk.exe)\nExam window refuses to advance to login screen",
-                'solution_steps': "Step 1: Press Ctrl + Shift + Esc to open Windows Task Manager. (If locked, press Alt + Tab or use SEB exit button with password 'siet').\nStep 2: Click 'More details', scroll through Apps and Background Processes.\nStep 3: Right-click and 'End Task' on prohibited apps: Discord, Zoom, Microsoft Teams, AnyDesk, TeamViewer, Telegram, WhatsApp, Skype, and Steam.\nStep 4: Disable Discord and Teams from starting automatically: Open Task Manager -> Startup apps tab -> Disable auto-start.\nStep 5: Relaunch the official .seb configuration file provided by the exam coordinator.",
+                'solution_steps': "Step 1: Press Ctrl + Shift + Esc to open Windows Task Manager. (If locked in SEB, contact your exam invigilator to unlock SEB using authorized exit credentials.)\nStep 2: Click 'More details', scroll through Apps and Background Processes.\nStep 3: Right-click and 'End Task' on prohibited apps: Discord, Zoom, Microsoft Teams, AnyDesk, TeamViewer, Telegram, WhatsApp, Skype, and Steam.\nStep 4: Disable Discord and Teams from starting automatically: Open Task Manager -> Startup apps tab -> Disable auto-start.\nStep 5: Relaunch the official .seb configuration file provided by the exam coordinator.",
                 'verification_checklist': "Task Manager shows 0 communication or screen-sharing tools active\nDual monitors disconnected (SEB only allows 1 physical display)\nLaptop plugged into AC power adapter",
                 'order': 4,
                 'is_active': True,
@@ -384,39 +392,46 @@ class Command(BaseCommand):
         )
 
 
-        # 5. Default Demo Accounts
-        from django.contrib.auth.models import User
-        from accounts.models import UserRole
+        # 5. Optional Demo Accounts — NEVER auto-created in production!
+        if options.get('with_demo_users'):
+            if not settings.DEBUG:
+                self.stderr.write(self.style.ERROR('Refusing to create demo users when DEBUG=False.'))
+            else:
+                from django.contrib.auth.models import User
+                from accounts.models import UserRole
 
-        if not User.objects.filter(username='admin').exists():
-            admin_user = User.objects.create_superuser(
-                username='admin',
-                email='admin@siet.edu.in',
-                password='Password123!'
-            )
-            admin_user.profile.role = UserRole.ADMIN
-            admin_user.profile.save()
+                if not User.objects.filter(username='admin').exists():
+                    admin_user = User.objects.create_superuser(
+                        username='admin',
+                        email='admin@siet.ac.in',
+                        password='Password123!'
+                    )
+                    admin_user.profile.role = UserRole.ADMIN
+                    admin_user.profile.is_email_verified = True
+                    admin_user.profile.save()
 
-        if not User.objects.filter(username='tech').exists():
-            tech_user = User.objects.create_user(
-                username='tech',
-                email='tech@siet.edu.in',
-                password='Password123!'
-            )
-            tech_user.profile.role = UserRole.TECHNICIAN
-            tech_user.profile.save()
-            net_grp.technicians.add(tech_user)
-            hw_grp.technicians.add(tech_user)
-            seb_grp.technicians.add(tech_user)
+                if not User.objects.filter(username='tech').exists():
+                    tech_user = User.objects.create_user(
+                        username='tech',
+                        email='tech@siet.ac.in',
+                        password='Password123!'
+                    )
+                    tech_user.profile.role = UserRole.TECHNICIAN
+                    tech_user.profile.is_email_verified = True
+                    tech_user.profile.save()
+                    net_grp.technicians.add(tech_user)
+                    hw_grp.technicians.add(tech_user)
+                    seb_grp.technicians.add(tech_user)
 
-        if not User.objects.filter(username='student').exists():
-            student_user = User.objects.create_user(
-                username='student',
-                email='student@siet.edu.in',
-                password='Password123!'
-            )
-            student_user.profile.role = UserRole.NORMAL_USER
-            student_user.profile.save()
+                if not User.objects.filter(username='student').exists():
+                    student_user = User.objects.create_user(
+                        username='student',
+                        email='student@srishakthi.ac.in',
+                        password='Password123!'
+                    )
+                    student_user.profile.role = UserRole.NORMAL_USER
+                    student_user.profile.is_email_verified = True
+                    student_user.profile.save()
 
         self.stdout.write(self.style.SUCCESS('Successfully seeded GLPI dynamic workflow, routing, and catalog!'))
 

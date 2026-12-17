@@ -132,6 +132,11 @@
                 {% endfor %}
               </tbody>
             </table>
+            {% if overdue_48h_count > overdue_48h_tickets|length %}
+            <p style="margin:8px 0 0; font-size:12px; color:#7f1d1d;">
+              Showing the {{ overdue_48h_tickets|length }} oldest tickets out of {{ overdue_48h_count }} overdue tickets. Open the Admin Dashboard to view the complete escalation list.
+            </p>
+            {% endif %}
           </td>
         </tr>
         {% endif %}

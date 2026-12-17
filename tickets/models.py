@@ -1,10 +1,16 @@
-from django.db import models, transaction, IntegrityError
+from django.db import models, transaction, IntegrityError, connection
+from django.db.models import Q, Max
 from django.contrib.auth.models import User
-from django.core.exceptions import ValidationError
+from django.core.exceptions import ValidationError, PermissionDenied
 from django.utils import timezone
 from datetime import timedelta
-from PIL import Image
 import os
+from .uploads import (
+    ticket_attachment_upload_to,
+    comment_attachment_upload_to,
+    is_fresh_upload,
+    validate_image_upload,
+)
 
 class TicketStatus(models.TextChoices):
     """Status choices for tickets"""
@@ -73,7 +79,7 @@ class CampusSubLocation(models.Model):
         HOSTEL = 'hostel', 'Hostel Wing / Room'
         OTHER = 'other', 'Other'
 
-    campus_location = models.ForeignKey(CampusLocation, on_delete=models.CASCADE, related_name='sub_locations')
+    campus_location = models.ForeignKey(CampusLocation, on_delete=models.PROTECT, related_name='sub_locations')
     name = models.CharField(max_length=120, help_text="e.g. 1A, 1B, 2C, VLSI Lab, Seminar Hall")
     sub_type = models.CharField(max_length=20, choices=SubType.choices, default=SubType.CLASSROOM)
     order = models.PositiveIntegerField(default=0)
@@ -140,7 +146,7 @@ class CampusSubLocation(models.Model):
 
 class IssuePreset(models.Model):
     """Admin-managed clickable issue options under each Category for zero-typing ticket creation."""
-    category = models.ForeignKey(Category, on_delete=models.CASCADE, related_name='issue_presets')
+    category = models.ForeignKey(Category, on_delete=models.PROTECT, related_name='issue_presets')
     title = models.CharField(max_length=160, help_text="Short clickable issue label, e.g. Wi-Fi Not Connecting")
     default_description = models.TextField(blank=True, default='', help_text="Auto-filled description when user chooses this issue")
     default_urgency = models.CharField(max_length=20, choices=TicketUrgency.choices, default=TicketUrgency.MEDIUM)
@@ -238,7 +244,7 @@ class IssueFormField(models.Model):
     field_key = models.SlugField(max_length=80, unique=True)
     field_type = models.CharField(max_length=20, choices=FieldType.choices, default=FieldType.TEXT)
     help_text = models.CharField(max_length=255, blank=True, help_text="Short guidance or description under question")
-    category = models.ForeignKey(Category, on_delete=models.CASCADE, null=True, blank=True,
+    category = models.ForeignKey(Category, on_delete=models.PROTECT, null=True, blank=True,
                                 related_name='custom_fields', help_text="Category for category-specific questions. Leave empty to apply globally.")
     options = models.JSONField(default=list, blank=True, help_text='One option per line for radio, checkbox, or dropdown fields')
     required = models.BooleanField(default=False)
@@ -471,16 +477,24 @@ class CoreFieldSetting(models.Model):
                 'extra_config': {'max_file_size_mb': 5, 'allowed_extensions': 'JPG, JPEG, PNG, GIF, PDF'}
             }
         }
+        try:
+            existing = cls.objects.in_bulk(field_name='field_key')
+        except Exception:
+            existing = {}
+
         result = {}
         for k, v in defaults.items():
-            result[k] = cls.get_setting(
-                key=k,
-                default_label=v['label'],
-                default_placeholder=v['placeholder'],
-                default_help=v['help_text'],
-                default_required=v['required'],
-                default_extra=v['extra_config']
-            )
+            if k in existing:
+                result[k] = existing[k]
+            else:
+                result[k] = cls(
+                    field_key=k,
+                    label=v['label'],
+                    placeholder=v['placeholder'],
+                    help_text=v['help_text'],
+                    required=v['required'],
+                    extra_config=dict(v['extra_config']),
+                )
         return result
 
 
@@ -500,17 +514,37 @@ def get_admin_max_upload_size_bytes():
     return getattr(settings, 'MAX_UPLOAD_SIZE', 5 * 1024 * 1024)
 
 
+class TicketQuerySet(models.QuerySet):
+    """Prevents accidental bulk QuerySet.delete() from wiping immutable audit tickets."""
+
+    def delete(self):
+        raise PermissionDenied(
+            "Tickets cannot be bulk-deleted via QuerySet.delete(). "
+            "All ticket records must be preserved for audit and compliance integrity."
+        )
+
+    def purge_for_superuser(self):
+        """Explicitly authorized compliance purge callable only from superuser admin actions."""
+        return super().delete()
+
+
 class Ticket(models.Model):
     """Main ticket model for issue tracking"""
+    objects = TicketQuerySet.as_manager()
+
     ticket_number = models.PositiveIntegerField(unique=True, editable=False, blank=True)
     title = models.CharField(max_length=200)
     description = models.TextField()
     urgency = models.CharField(max_length=20, choices=TicketUrgency.choices, default=TicketUrgency.MEDIUM)
+    is_urgency_locked = models.BooleanField(
+        default=False,
+        help_text="When True (Admin manual override), auto-priority recalculations preserve this urgency."
+    )
     category = models.ForeignKey(Category, on_delete=models.PROTECT, related_name='tickets')
     campus_location = models.ForeignKey(CampusLocation, on_delete=models.SET_NULL, null=True, blank=True, related_name='tickets')
     location_details = models.CharField(max_length=200, blank=True, default='', help_text="Room / Lab / Specific location e.g. VLSI Lab")
     location = models.CharField(max_length=200)
-    attachment = models.FileField(upload_to='ticket_attachments/%Y/%m/%d/', blank=True, null=True)
+    attachment = models.FileField(upload_to=ticket_attachment_upload_to, blank=True, null=True)
     custom_answers = models.JSONField(default=dict, blank=True)
     
     # Relationships
@@ -528,6 +562,7 @@ class Ticket(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     assigned_at = models.DateTimeField(null=True, blank=True)
     resolved_at = models.DateTimeField(null=True, blank=True)
+    closed_at = models.DateTimeField(null=True, blank=True)
     updated_at = models.DateTimeField(auto_now=True)
     
     # SLA Tracking
@@ -545,54 +580,76 @@ class Ticket(models.Model):
             models.Index(fields=['status', '-created_at']),
             models.Index(fields=['assigned_technician', 'status']),
             models.Index(fields=['reporter', 'status']),
+            models.Index(fields=['assigned_instructor', 'status', '-created_at'], name='idx_ticket_inst_status'),
+            models.Index(fields=['created_at'], name='idx_ticket_created_at'),
+            models.Index(fields=['status', 'resolved_at'], name='idx_ticket_status_resolved'),
+            models.Index(fields=['status', 'closed_at'], name='idx_ticket_status_closed'),
+            models.Index(
+                fields=['category', 'reporter'],
+                condition=Q(status__in=['open', 'in_progress']),
+                name='idx_ticket_active_cat_rep',
+            ),
+            models.Index(
+                fields=['created_at'],
+                condition=Q(status__in=['open', 'in_progress']),
+                name='idx_ticket_active_overdue',
+            ),
         ]
     
     def __str__(self):
         return f"Ticket #{self.ticket_number} - {self.title}"
     
     def clean(self):
-        """Validate attachment file"""
-        if self.attachment:
-            max_size = get_admin_max_upload_size_bytes()
-            max_mb = max_size / (1024 * 1024)
-            if hasattr(self.attachment, 'size') and self.attachment.size > max_size:
-                raise ValidationError(f"File size exceeds {max_mb:.0f}MB limit configured by administrator.")
-            
-            allowed_extensions = ['jpg', 'jpeg', 'png', 'gif']
-            ext = os.path.splitext(self.attachment.name)[1].lstrip('.').lower()
-            if ext not in allowed_extensions:
-                raise ValidationError(f"File type not allowed. Allowed: {', '.join(allowed_extensions)}")
+        """Validate newly uploaded attachment (extension, size, Pillow magic bytes)."""
+        if self.attachment and is_fresh_upload(self.attachment):
+            validate_image_upload(self.attachment, get_admin_max_upload_size_bytes(), strip_exif=False)
 
-    
     def save(self, *args, **kwargs):
-        # Auto-compose location string from campus_location + location_details
+        # Auto-compose location string truncated safely to PostgreSQL VARCHAR(200) limit
         if self.campus_location:
             if self.location_details:
-                self.location = f"{self.campus_location.name} - {self.location_details}"
+                self.location = f"{self.campus_location.name} - {self.location_details}"[:200]
             elif not self.location:
-                self.location = self.campus_location.name
+                self.location = self.campus_location.name[:200]
+        elif self.location:
+            self.location = self.location[:200]
 
-        self.clean()
-        
-        # Set assigned_at when status changes to in_progress
+        if self.title:
+            self.title = self.title[:200]
+        if self.location_details:
+            self.location_details = self.location_details[:200]
+
+        # Validate & strip EXIF ONLY on freshly uploaded attachments (never brick historical tickets)
+        if self.attachment and is_fresh_upload(self.attachment):
+            clean_file = validate_image_upload(self.attachment, get_admin_max_upload_size_bytes(), strip_exif=True)
+            if clean_file is not None:
+                self.attachment = clean_file
+
         if self.status == TicketStatus.IN_PROGRESS and not self.assigned_at:
             self.assigned_at = timezone.now()
-        
-        # Set resolved_at when status changes to resolved
+
         if self.status == TicketStatus.RESOLVED and not self.resolved_at:
             self.resolved_at = timezone.now()
-            # Check if SLA was breached
             if self.created_at and (self.resolved_at > self.created_at + self.sla_resolution_time):
                 self.is_sla_breached = True
                 self.sla_breach_type = 'resolution'
-        
-        # Generate ticket_number atomically with retry to prevent concurrent collision
+
+        if self.status == TicketStatus.CLOSED and not self.closed_at:
+            self.closed_at = timezone.now()
+
+        # Generate ticket_number atomically with PostgreSQL advisory lock (eliminates PG gap-lock / EvalPlanQual collisions)
         if not self.ticket_number:
             for attempt in range(5):
                 try:
                     with transaction.atomic():
-                        max_ticket = Ticket.objects.select_for_update().order_by('-ticket_number').first()
-                        self.ticket_number = (max_ticket.ticket_number + 1) if (max_ticket and max_ticket.ticket_number) else 1
+                        if connection.vendor == 'postgresql':
+                            with connection.cursor() as cursor:
+                                cursor.execute("SELECT pg_advisory_xact_lock(7140001)")
+                            max_num = Ticket.objects.aggregate(m=Max('ticket_number'))['m'] or 0
+                        else:
+                            max_ticket = Ticket.objects.select_for_update().order_by('-ticket_number').first()
+                            max_num = max_ticket.ticket_number if (max_ticket and max_ticket.ticket_number) else 0
+                        self.ticket_number = max_num + 1
                         super().save(*args, **kwargs)
                         return
                 except IntegrityError:
@@ -603,9 +660,7 @@ class Ticket(models.Model):
         else:
             super().save(*args, **kwargs)
 
-    
     def delete(self, *args, **kwargs):
-        from django.core.exceptions import PermissionDenied
         raise PermissionDenied("Tickets cannot be deleted. All ticket records must be preserved for audit and compliance integrity.")
     
     def assign_to_instructor(self):
@@ -820,32 +875,44 @@ class Ticket(models.Model):
             return None
     
     def check_sla_breach(self):
-        """Check if ticket has breached SLA"""
+        """
+        Safely evaluate SLA breach without overwriting concurrent ticket changes.
+        Uses targeted conditional UPDATE (never bare self.save()) and skips resolved/closed tickets.
+        """
+        if self.is_sla_breached or self.status in (TicketStatus.RESOLVED, TicketStatus.CLOSED) or not self.created_at:
+            return False
+
         now = timezone.now()
-        
-        # Check response SLA (if not yet assigned)
-        if not self.assigned_at and now > self.created_at + self.sla_response_time:
-            self.is_sla_breached = True
-            self.sla_breach_type = 'response'
-            self.save()
-        
-        # Check resolution SLA (if not yet resolved)
-        elif self.status not in [TicketStatus.RESOLVED, TicketStatus.CLOSED]:
-            if now > self.created_at + self.sla_resolution_time:
+        breach_type = ''
+        if now > self.created_at + self.sla_resolution_time:
+            breach_type = 'resolution'
+        elif not self.assigned_at and now > self.created_at + self.sla_response_time:
+            breach_type = 'response'
+
+        if breach_type:
+            updated = Ticket.objects.filter(
+                pk=self.pk,
+                is_sla_breached=False,
+                status__in=[TicketStatus.OPEN, TicketStatus.IN_PROGRESS],
+            ).update(is_sla_breached=True, sla_breach_type=breach_type)
+            if updated:
                 self.is_sla_breached = True
-                self.sla_breach_type = 'resolution'
-                self.save()
-    
+                self.sla_breach_type = breach_type
+                return True
+        return False
+
     @property
     def time_to_resolution(self):
         """Get time taken to resolve"""
         if self.resolved_at and self.created_at:
             return self.resolved_at - self.created_at
         return None
-    
+
     @property
     def is_overdue(self):
         """Check if ticket is overdue"""
+        if not self.created_at:
+            return False
         if self.status not in [TicketStatus.RESOLVED, TicketStatus.CLOSED]:
             return timezone.now() > self.created_at + self.sla_resolution_time
         return False
@@ -853,51 +920,51 @@ class Ticket(models.Model):
 
 class TicketComment(models.Model):
     """Comments/updates on tickets"""
-    ticket = models.ForeignKey(Ticket, on_delete=models.CASCADE, related_name='comments')
+    ticket = models.ForeignKey(Ticket, on_delete=models.PROTECT, related_name='comments')
     author = models.ForeignKey(User, on_delete=models.PROTECT, related_name='ticket_comments')
     content = models.TextField()
-    attachment = models.FileField(upload_to='comment_attachments/%Y/%m/%d/', blank=True, null=True)
+    attachment = models.FileField(upload_to=comment_attachment_upload_to, blank=True, null=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
-    
+
     class Meta:
         ordering = ['-created_at']
-    
+        indexes = [
+            models.Index(fields=['ticket', 'created_at'], name='idx_comment_ticket_created'),
+        ]
+
     def __str__(self):
         return f"Comment by {self.author.username} on Ticket #{self.ticket.ticket_number}"
 
     def clean(self):
-        """Validate comment attachment file size and allowed extensions"""
-        if self.attachment:
-            max_size = get_admin_max_upload_size_bytes()
-            max_mb = max_size / (1024 * 1024)
-            if hasattr(self.attachment, 'size') and self.attachment.size > max_size:
-                raise ValidationError(f"Attachment exceeds {max_mb:.0f}MB limit configured by administrator.")
-            
-            allowed_extensions = ['jpg', 'jpeg', 'png', 'gif']
-            ext = os.path.splitext(self.attachment.name)[1].lstrip('.').lower()
-            if ext not in allowed_extensions:
-                raise ValidationError(f"File type not allowed. Allowed: {', '.join(allowed_extensions)}")
+        """Validate newly uploaded comment attachment (extension, size, Pillow magic bytes)."""
+        if self.attachment and is_fresh_upload(self.attachment):
+            validate_image_upload(self.attachment, get_admin_max_upload_size_bytes(), strip_exif=False)
 
     def save(self, *args, **kwargs):
-        self.clean()
+        if self.attachment and is_fresh_upload(self.attachment):
+            clean_file = validate_image_upload(self.attachment, get_admin_max_upload_size_bytes(), strip_exif=True)
+            if clean_file is not None:
+                self.attachment = clean_file
         super().save(*args, **kwargs)
 
 
-
 class TicketHistory(models.Model):
-    """Audit trail for ticket changes"""
-    ticket = models.ForeignKey(Ticket, on_delete=models.CASCADE, related_name='history')
-    changed_by = models.ForeignKey(User, on_delete=models.PROTECT)
+    """Immutable audit trail for ticket changes (changed_by=None for automated system actions)."""
+    ticket = models.ForeignKey(Ticket, on_delete=models.PROTECT, related_name='history')
+    changed_by = models.ForeignKey(User, on_delete=models.PROTECT, null=True, blank=True)
     field_name = models.CharField(max_length=50)
     old_value = models.TextField(blank=True)
     new_value = models.TextField(blank=True)
     changed_at = models.DateTimeField(auto_now_add=True)
-    
+
     class Meta:
         ordering = ['-changed_at']
         verbose_name_plural = "Ticket Histories"
-    
+        indexes = [
+            models.Index(fields=['ticket', '-changed_at'], name='idx_history_ticket_changed'),
+        ]
+
     def __str__(self):
         return f"Ticket #{self.ticket.ticket_number} - {self.field_name} changed"
 
@@ -922,6 +989,15 @@ class TicketNotification(models.Model):
 
     class Meta:
         ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['recipient', '-created_at'], name='idx_notif_recip_created'),
+            models.Index(fields=['ticket', 'recipient', 'is_read'], name='idx_notif_ticket_recip'),
+            models.Index(
+                fields=['recipient', '-created_at'],
+                condition=Q(is_read=False),
+                name='idx_notif_recip_unread',
+            ),
+        ]
 
     def __str__(self):
         return f"Notification for {self.recipient.username}: {self.title}"

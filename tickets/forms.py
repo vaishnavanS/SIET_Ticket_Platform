@@ -1,6 +1,17 @@
 import os
 from django import forms
-from .models import Ticket, TicketStatus, TicketUrgency, IssueFormField, ServiceCatalogItem, SolutionArticle, CampusLocation, get_admin_max_upload_size_bytes
+from django.core.exceptions import ValidationError
+from .models import (
+    Ticket,
+    TicketStatus,
+    TicketUrgency,
+    IssueFormField,
+    ServiceCatalogItem,
+    SolutionArticle,
+    CampusLocation,
+    get_admin_max_upload_size_bytes,
+)
+from .uploads import validate_image_upload
 
 
 from django.utils.text import slugify
@@ -15,6 +26,7 @@ class TicketCreateForm(forms.ModelForm):
     )
     location_details = forms.CharField(
         required=False,
+        max_length=200,
         label="Room / Lab / Specific Location *",
         widget=forms.TextInput(attrs={
             'placeholder': 'e.g. VLSI Lab, Lab 2 - Table 4, Room 204',
@@ -47,24 +59,6 @@ class TicketCreateForm(forms.ModelForm):
         if cat:
             return cat
         return None
-
-    def clean(self):
-        cleaned_data = super().clean()
-        camp_loc = cleaned_data.get('campus_location')
-        loc_det = (cleaned_data.get('location_details') or '').strip()
-        raw_loc = (cleaned_data.get('location') or '').strip()
-
-        if camp_loc:
-            if loc_det:
-                cleaned_data['location'] = f"{camp_loc.name} - {loc_det}"
-            else:
-                cleaned_data['location'] = camp_loc.name
-        elif loc_det:
-            cleaned_data['location'] = loc_det
-        elif raw_loc:
-            cleaned_data['location'] = raw_loc
-
-        return cleaned_data
 
     def __init__(self, *args, issue_fields=None, **kwargs):
         super().__init__(*args, **kwargs)
@@ -113,9 +107,11 @@ class TicketCreateForm(forms.ModelForm):
 
         for issue_field in self.issue_fields:
             choices = [(option, option) for option in issue_field.options]
+            # Requiredness for conditional or non-core dynamic fields is enforced server-side
+            # inside clean() only when the field is actually visible for the selected category/parent.
             field_kwargs = {
                 'label': issue_field.label,
-                'required': False if issue_field.field_key in ('problem_description', 'description', 'facing_issue_in') else issue_field.required,
+                'required': False,
                 'help_text': issue_field.help_text,
             }
 
@@ -144,43 +140,113 @@ class TicketCreateForm(forms.ModelForm):
             field_obj.max_file_size_mb = issue_field.max_file_size_mb
             self.fields[issue_field.field_key] = field_obj
 
+    @staticmethod
+    def _matches_condition(parent_val, operator, target_value):
+        """Evaluate a single GLPI conditional rule server-side."""
+        if parent_val is None or parent_val == '' or parent_val == []:
+            parent_list = []
+        elif isinstance(parent_val, (list, tuple, set)):
+            parent_list = [str(v).strip().lower() for v in parent_val if str(v).strip()]
+        else:
+            parent_list = [str(parent_val).strip().lower()]
+
+        target_norm = (target_value or '').strip().lower()
+        target_tokens = [t.strip() for t in target_norm.split(',') if t.strip()]
+
+        if operator == IssueFormField.ConditionOperator.EQUALS:
+            return target_norm in parent_list
+        if operator == IssueFormField.ConditionOperator.NOT_EQUALS:
+            return bool(parent_list) and target_norm not in parent_list
+        if operator == IssueFormField.ConditionOperator.CONTAINS:
+            return any(target_norm in val for val in parent_list)
+        if operator == IssueFormField.ConditionOperator.IN:
+            return any(val in target_tokens for val in parent_list)
+        return target_norm in parent_list
+
+    def _is_dynamic_field_visible(self, issue_field, cleaned_data):
+        selected_cat = cleaned_data.get('category')
+        if issue_field.category_id and (not selected_cat or selected_cat.pk != issue_field.category_id):
+            return False
+
+        ctype = issue_field.condition_type or IssueFormField.ConditionType.ALWAYS
+        if ctype == IssueFormField.ConditionType.ALWAYS or not issue_field.condition_field_key:
+            return True
+
+        parent_val = cleaned_data.get(issue_field.condition_field_key)
+        matched = self._matches_condition(
+            parent_val,
+            issue_field.condition_operator or IssueFormField.ConditionOperator.EQUALS,
+            issue_field.condition_value,
+        )
+        if ctype == IssueFormField.ConditionType.VISIBLE_IF:
+            return matched
+        if ctype == IssueFormField.ConditionType.HIDDEN_IF:
+            return not matched
+        return True
+
     def clean(self):
         cleaned_data = super().clean()
-        
-        # Check file size limit for attachment and any dynamic file fields
+
+        # 1. Compose and bound location string safely for PostgreSQL VARCHAR(200)
+        camp_loc = cleaned_data.get('campus_location')
+        loc_det = (cleaned_data.get('location_details') or '').strip()[:200]
+        raw_loc = (cleaned_data.get('location') or '').strip()[:200]
+        if camp_loc:
+            cleaned_data['location'] = f"{camp_loc.name} - {loc_det}"[:200] if loc_det else camp_loc.name[:200]
+        elif loc_det:
+            cleaned_data['location'] = loc_det
+        elif raw_loc:
+            cleaned_data['location'] = raw_loc
+
+        # 2. Enforce server-side conditional visibility on dynamic IssueFormFields
+        has_preset = bool((self.data.get('issue_preset') or '').strip())
+        self.visible_issue_fields = []
+        for f in self.issue_fields:
+            visible = self._is_dynamic_field_visible(f, cleaned_data)
+            if not visible:
+                # Strip hidden / cross-category submitted data so it cannot pollute custom_answers
+                cleaned_data.pop(f.field_key, None)
+                continue
+            self.visible_issue_fields.append(f)
+            # Enforce requiredness only for conditional fields when actively visible (and not superseded by zero-typing preset)
+            if (
+                f.required
+                and f.field_key not in ('problem_description', 'description', 'facing_issue_in')
+                and not has_preset
+            ):
+                val = cleaned_data.get(f.field_key)
+                if val in (None, '', []):
+                    # Only enforce if client actually submitted dynamic fields (not preset-only mode)
+                    if f.field_key in self.data or f.field_key in self.files:
+                        self.add_error(f.field_key, f"{f.label} is required.")
+
+        # 3. Validate primary ticket attachment (size + extension + Pillow magic bytes)
         max_size_map = {}
         for f in self.issue_fields:
             if f.field_type == IssueFormField.FieldType.FILE:
                 max_size_map[f.field_key] = f.max_file_size_mb
-        
+
         admin_max_bytes = get_admin_max_upload_size_bytes()
-        admin_max_mb = int(admin_max_bytes / (1024 * 1024))
+        admin_max_mb = max(1, int(admin_max_bytes / (1024 * 1024)))
         global_max_mb = max_size_map.get('attachment', admin_max_mb)
-        allowed_ticket_extensions = ['jpg', 'jpeg', 'png', 'gif']
-        
+
         attachment = cleaned_data.get('attachment')
         if attachment:
-            if hasattr(attachment, 'size'):
-                limit_bytes = global_max_mb * 1024 * 1024
-                if attachment.size > limit_bytes:
-                    self.add_error('attachment', f"File size ({attachment.size / (1024*1024):.1f} MB) exceeds maximum allowed limit of {global_max_mb} MB.")
-            
-            ext = os.path.splitext(attachment.name)[1].lstrip('.').lower()
-            if ext not in allowed_ticket_extensions:
-                self.add_error('attachment', f"File type '.{ext}' is not allowed. Allowed image formats: {', '.join(allowed_ticket_extensions)}.")
+            try:
+                validate_image_upload(attachment, global_max_mb * 1024 * 1024, strip_exif=False)
+            except ValidationError as exc:
+                for msg in exc.messages:
+                    self.add_error('attachment', msg)
 
         for key, max_mb in max_size_map.items():
             if key != 'attachment':
                 file_obj = cleaned_data.get(key)
                 if file_obj:
-                    if hasattr(file_obj, 'size'):
-                        limit_bytes = max_mb * 1024 * 1024
-                        if file_obj.size > limit_bytes:
-                            self.add_error(key, f"File size ({file_obj.size / (1024*1024):.1f} MB) exceeds maximum allowed limit of {max_mb} MB.")
-                    allowed_doc_extensions = ['jpg', 'jpeg', 'png', 'gif', 'pdf', 'docx', 'txt', 'zip']
-                    doc_ext = os.path.splitext(file_obj.name)[1].lstrip('.').lower()
-                    if doc_ext not in allowed_doc_extensions:
-                        self.add_error(key, f"File type '.{doc_ext}' is not allowed. Allowed formats: {', '.join(allowed_doc_extensions)}.")
+                    try:
+                        validate_image_upload(file_obj, max_mb * 1024 * 1024, strip_exif=False)
+                    except ValidationError as exc:
+                        for msg in exc.messages:
+                            self.add_error(key, msg)
 
         return cleaned_data
 
@@ -198,12 +264,12 @@ class AdminTicketForm(forms.ModelForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields['assigned_instructor'].queryset = self.fields['assigned_instructor'].queryset.filter(
-            profile__role='instructor', profile__is_active=True, profile__is_suspended=False
+            is_active=True, profile__role='instructor', profile__is_active=True, profile__is_suspended=False
         ).order_by('username')
         self.fields['assigned_instructor'].required = False
         self.fields['assigned_instructor'].label = 'Incharge (Instructor)'
         self.fields['assigned_technician'].queryset = self.fields['assigned_technician'].queryset.filter(
-            profile__role='technician', profile__is_active=True, profile__is_suspended=False
+            is_active=True, profile__role='technician', profile__is_active=True, profile__is_suspended=False
         ).order_by('username')
         self.fields['location'].required = False
 
@@ -276,6 +342,18 @@ class IssueFormFieldForm(forms.ModelForm):
         if self.instance and self.instance.pk:
             self.fields['options_text'].initial = '\n'.join(self.instance.options)
 
+    def clean_max_file_size_mb(self):
+        val = self.cleaned_data.get('max_file_size_mb')
+        if val is None:
+            return 5
+        if val < 1 or val > 25:
+            raise forms.ValidationError("Max file size must be between 1 and 25 MB.")
+        return val
+
+    def clean_order(self):
+        val = self.cleaned_data.get('order')
+        return val if val is not None else 0
+
     def clean_field_key(self):
         key = self.cleaned_data.get('field_key')
         label = self.cleaned_data.get('label', '')
@@ -283,6 +361,8 @@ class IssueFormFieldForm(forms.ModelForm):
             key = slugify(label).replace('-', '_')
         elif key:
             key = slugify(key).replace('-', '_')
+        if not key:
+            key = 'custom_field'
         return key
 
     def save(self, commit=True):
@@ -340,4 +420,8 @@ class SolutionArticleForm(forms.ModelForm):
         self.fields['symptoms'].required = False
         self.fields['verification_checklist'].required = False
         self.fields['order'].required = False
+
+    def clean_order(self):
+        val = self.cleaned_data.get('order')
+        return val if val is not None else 0
 

@@ -22,7 +22,12 @@ class Command(BaseCommand):
         parser.add_argument(
             '--send-now',
             action='store_true',
-            help='Immediately process the outgoing email queue after queueing.',
+            help='Immediately process the report emails added to the queue.',
+        )
+        parser.add_argument(
+            '--force',
+            action='store_true',
+            help='Bypass the per-day idempotency guard and dispatch even if already sent today.',
         )
 
     def handle(self, *args, **options):
@@ -34,8 +39,22 @@ class Command(BaseCommand):
             except ValueError as exc:
                 raise CommandError(f"Invalid --date format (expected YYYY-MM-DD): {exc}")
 
-        result = dispatch_daily_report(period=period, reference_date=ref_date, send_now=options['send_now'])
+        result = dispatch_daily_report(
+            period=period,
+            reference_date=ref_date,
+            send_now=options['send_now'],
+            is_manual=False,
+            force=options['force'],
+        )
         a = result['analytics']
+        if result.get('skipped'):
+            self.stdout.write(
+                self.style.WARNING(
+                    f"Skipped {a['period_title']} ({a['report_date']}): already dispatched. Pass --force to resend."
+                )
+            )
+            return
+
         self.stdout.write(
             self.style.SUCCESS(
                 f"{a['period_title']} ({a['report_date']}): queued={result['queued']}, sent={result['sent']} | "

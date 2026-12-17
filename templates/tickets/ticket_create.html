@@ -162,6 +162,7 @@
 
 <form method="post" enctype="multipart/form-data" id="glpiTicketForm">
     {% csrf_token %}
+    <input type="hidden" name="idempotency_key" value="{{ idempotency_key }}">
     <!-- Hidden bound fields populated automatically by clicks -->
     <input type="hidden" name="category" id="id_category" value="{{ preselected_category_id }}">
     <input type="hidden" name="issue_preset" id="id_issue_preset" value="">
@@ -313,11 +314,13 @@
 {% endblock %}
 
 {% block extra_scripts %}
+{{ categories_payload|json_script:"categories-data" }}
+{{ locations_payload|json_script:"locations-data" }}
 <script>
 (function () {
-    var categoriesData = {{ categories_payload_json|safe }};
-    var locationsData = {{ locations_payload_json|safe }};
-    var preselectedCatId = "{{ preselected_category_id }}";
+    var categoriesData = JSON.parse(document.getElementById('categories-data').textContent);
+    var locationsData = JSON.parse(document.getElementById('locations-data').textContent);
+    var preselectedCatId = "{{ preselected_category_id|escapejs }}";
 
     var state = {
         category: null,

@@ -89,3 +89,80 @@ class VenueBookingTests(TestCase):
         })
         self.assertEqual(ok_res.status_code, 302)
         self.assertEqual(VenueBooking.objects.filter(venue=venue_1a, booking_date=tomorrow).count(), 2)
+
+    def test_invalid_duration_inactive_venue_and_cancel_authorization_and_open_redirect(self):
+        tomorrow = timezone.localdate() + timedelta(days=1)
+        yesterday = timezone.localdate() - timedelta(days=1)
+        venue_1b = Venue.objects.get(code='1B')
+
+        self.client.login(username='prof_arun', password='Password123!')
+
+        # Slot exceeding 8 hours rejected
+        too_long = self.client.post(reverse('bookings:index'), {
+            'venue': venue_1b.pk,
+            'booking_date': tomorrow.isoformat(),
+            'start_time': '08:00',
+            'end_time': '18:00',
+            'purpose': 'Full Day Marathon',
+        })
+        self.assertEqual(too_long.status_code, 200)
+        self.assertEqual(VenueBooking.objects.filter(venue=venue_1b).count(), 0)
+
+        # Create valid future booking + past booking for authorization & past-cancel checks
+        future_booking = VenueBooking.objects.create(
+            venue=venue_1b,
+            booked_by=self.staff1,
+            booking_date=tomorrow,
+            start_time=time(10, 0),
+            end_time=time(11, 0),
+            purpose='Future Seminar',
+        )
+        past_booking = VenueBooking.objects.create(
+            venue=venue_1b,
+            booked_by=self.staff1,
+            booking_date=yesterday,
+            start_time=time(10, 0),
+            end_time=time(11, 0),
+            purpose='Completed Lecture',
+        )
+
+        # Another staff member cannot cancel Arun's booking
+        self.client.login(username='prof_meera', password='Password123!')
+        res_other = self.client.post(reverse('bookings:cancel', kwargs={'pk': future_booking.pk}))
+        self.assertEqual(res_other.status_code, 302)
+        future_booking.refresh_from_db()
+        self.assertEqual(future_booking.status, VenueBooking.Status.CONFIRMED)
+
+        # Arun cannot cancel a past booking
+        self.client.login(username='prof_arun', password='Password123!')
+        res_past = self.client.post(reverse('bookings:cancel', kwargs={'pk': past_booking.pk}))
+        self.assertEqual(res_past.status_code, 302)
+        past_booking.refresh_from_db()
+        self.assertEqual(past_booking.status, VenueBooking.Status.CONFIRMED)
+
+        # Cancelling future booking blocks protocol-relative open redirect
+        res_cancel = self.client.post(
+            reverse('bookings:cancel', kwargs={'pk': future_booking.pk}),
+            {'next': '//evil.example.com/phish'},
+        )
+        self.assertEqual(res_cancel.status_code, 302)
+        self.assertNotIn('evil.example.com', res_cancel.url)
+        future_booking.refresh_from_db()
+        self.assertEqual(future_booking.status, VenueBooking.Status.CANCELLED)
+
+        # Inactive venue cannot be booked
+        venue_1b.is_active = False
+        venue_1b.save()
+        res_inactive = self.client.post(reverse('bookings:index'), {
+            'venue': venue_1b.pk,
+            'booking_date': tomorrow.isoformat(),
+            'start_time': '14:00',
+            'end_time': '15:00',
+            'purpose': 'Inactive Room Test',
+        })
+        self.assertEqual(res_inactive.status_code, 200)
+        self.assertEqual(
+            VenueBooking.objects.filter(venue=venue_1b, status=VenueBooking.Status.CONFIRMED, booking_date=tomorrow).count(),
+            0,
+        )
+

@@ -97,7 +97,7 @@
                         {% if loc.code %}<span class="badge">{{ loc.code }}</span>{% endif %}
                         {% if loc.is_active %}<span class="pill pill-closed">Active</span>{% else %}<span class="pill pill-booked">Hidden</span>{% endif %}
                     </h3>
-                    <p>{{ loc.description|default:"No description" }} &middot; <strong>{{ loc.ticket_count }} ticket(s)</strong> &middot; <strong>{{ loc.sub_locations.count }} room(s)/lab(s)</strong></p>
+                    <p>{{ loc.description|default:"No description" }} &middot; <strong>{{ loc.ticket_count }} ticket(s)</strong> &middot; <strong>{{ loc.sub_locations.all|length }} room(s)/lab(s)</strong></p>
                 </div>
                 <div class="row-actions">
                     <button type="button" class="text-button" onclick="openEditLocationModal('{{ loc.id }}', '{{ loc.name|escapejs }}', '{{ loc.code|default:''|escapejs }}', '{{ loc.description|default:''|escapejs }}', {{ loc.is_active|yesno:'true,false' }})">Edit Block</button>

@@ -106,7 +106,7 @@
                             </form>
                             {% endif %}
                             <button class="text-button" type="button" onclick="openResetModal('{{ item.id }}', '{{ item.username|escapejs }}')">Reset Pwd</button>
-                            <button class="text-button delete-button" type="button" onclick="openDeleteModal('{{ item.id }}', '{{ item.username|escapejs }}', '{{ item.profile.get_role_display|escapejs }}', {{ item.reported_tickets.count }}, {{ item.assigned_tickets.count }})">Delete</button>
+                            <button class="text-button delete-button" type="button" onclick="openDeleteModal('{{ item.id }}', '{{ item.username|escapejs }}', '{{ item.profile.get_role_display|escapejs }}', {{ item.reported_count|default:0 }}, {{ item.assigned_count|default:0 }})">Delete</button>
                         </div>
                         {% else %}
                         <span class="muted">Current admin</span>

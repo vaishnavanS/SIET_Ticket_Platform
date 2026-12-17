@@ -1,6 +1,8 @@
 from datetime import timedelta
-from accounts.utils import get_site_email_connection, get_site_base_url, queue_email
-from django.db.models import Count
+from accounts.models import SiteEmailSetting
+from accounts.utils import get_site_base_url, queue_email
+from django.db import transaction
+from django.db.models import Count, Q
 from django.utils import timezone
 import logging
 
@@ -19,14 +21,7 @@ def evaluate_category_priority(category):
     """
     Automatically determine ticket priority for a category by comparing active
     unresolved reports in that category against all active campus reports.
-
-    Uses distinct affected reporters so a single user cannot inflate priority:
-      - <= 1 distinct active reporter  -> low
-      - 2-3 distinct active reporters  -> medium
-        (elevated to high when 3+ distinct reporters AND this category has the
-         highest active volume with >= 50% of campus active tickets when total >= 5)
-      - 4-7 distinct active reporters  -> high
-      - >= 8 distinct active reporters -> critical
+    Computes counts in a single DB aggregate + top-category query.
     """
     from .models import Ticket, TicketStatus, TicketUrgency
 
@@ -40,11 +35,15 @@ def evaluate_category_priority(category):
         }
 
     active_qs = Ticket.objects.filter(status__in=[TicketStatus.OPEN, TicketStatus.IN_PROGRESS])
-    cat_qs = active_qs.filter(category=category)
+    agg = active_qs.aggregate(
+        total_active=Count('id'),
+        cat_active=Count('id', filter=Q(category=category)),
+        affected_people=Count('reporter_id', filter=Q(category=category), distinct=True),
+    )
 
-    affected_people = cat_qs.values('reporter_id').distinct().count()
-    cat_active_tickets = cat_qs.count()
-    total_active_tickets = active_qs.count()
+    affected_people = agg['affected_people'] or 0
+    cat_active_tickets = agg['cat_active'] or 0
+    total_active_tickets = agg['total_active'] or 0
     share_pct = round((cat_active_tickets / total_active_tickets) * 100) if total_active_tickets else 0
 
     top_row = (
@@ -82,54 +81,70 @@ def evaluate_category_priority(category):
 
 def recalculate_category_priority(category, trigger_ticket=None, actor=None):
     """
-    Recalculate and synchronize auto-priority across all active (Open / In Progress)
-    tickets in `category`, updating SLA resolution windows and logging priority changes.
-    Returns `(computed_urgency, meta)`.
+    Concurrency-safe bulk recalculation of category auto-priority:
+      - Locks the Category row via `select_for_update()` inside `transaction.atomic()` to
+        prevent lost-update races and deadlocks during campus outage storms.
+      - Respects `is_urgency_locked=True` so Admin manual urgency overrides are preserved.
+      - Uses ONE bulk `.update()` + ONE `TicketHistory.objects.bulk_create()` with
+        `changed_by=None` (authentically logged as System Auto-Priority).
     """
-    from .models import Ticket, TicketStatus, TicketHistory, TicketUrgency
+    from .models import Category, Ticket, TicketStatus, TicketHistory, TicketUrgency
 
-    computed, meta = evaluate_category_priority(category)
     if not category:
-        return computed, meta
+        return TicketUrgency.LOW, {'affected_people': 0, 'reason': 'No category assigned'}
 
-    sla_duration = timedelta(hours=SLA_RESOLUTION_HOURS_BY_URGENCY.get(computed, 24))
-    label_map = dict(TicketUrgency.choices)
-    new_label = label_map.get(computed, str(computed).title())
+    with transaction.atomic():
+        locked_cat = Category.objects.select_for_update().filter(pk=category.pk).first()
+        if not locked_cat:
+            return TicketUrgency.LOW, {'affected_people': 0, 'reason': 'Category removed'}
 
-    active_tickets = list(
-        Ticket.objects.filter(
-            category=category,
+        computed, meta = evaluate_category_priority(locked_cat)
+        sla_duration = timedelta(hours=SLA_RESOLUTION_HOURS_BY_URGENCY.get(computed, 24))
+        label_map = dict(TicketUrgency.choices)
+        new_label = label_map.get(computed, str(computed).title())
+        now = timezone.now()
+
+        target_qs = Ticket.objects.filter(
+            category=locked_cat,
             status__in=[TicketStatus.OPEN, TicketStatus.IN_PROGRESS],
+            is_urgency_locked=False,
         )
-    )
-    now = timezone.now()
-    for t in active_tickets:
-        old_urgency = t.urgency
-        old_sla = t.sla_resolution_time
-        if old_urgency != computed or old_sla != sla_duration:
-            t.urgency = computed
-            t.sla_resolution_time = sla_duration
-            Ticket.objects.filter(pk=t.pk).update(
+
+        # Capture only rows whose urgency actually changes for bulk audit logging
+        trigger_pk = trigger_ticket.pk if trigger_ticket is not None else None
+        changed_rows = list(
+            target_qs.exclude(urgency=computed).values_list('pk', 'urgency')
+        )
+
+        if changed_rows:
+            changed_pks = [pk for pk, _ in changed_rows]
+            Ticket.objects.filter(pk__in=changed_pks).update(
                 urgency=computed,
                 sla_resolution_time=sla_duration,
                 updated_at=now,
             )
-            if trigger_ticket is None or t.pk != trigger_ticket.pk:
-                if old_urgency != computed:
-                    old_label = label_map.get(old_urgency, str(old_urgency).title())
-                    history_actor = t.assigned_instructor or t.reporter or actor
-                    if history_actor is not None:
-                        TicketHistory.objects.create(
-                            ticket=t,
-                            changed_by=history_actor,
-                            field_name='Priority (Auto)',
-                            old_value=old_label,
-                            new_value=f"{new_label} ({meta['reason']})",
-                        )
+            history_batch = [
+                TicketHistory(
+                    ticket_id=pk,
+                    changed_by=None,
+                    field_name='Priority (Auto)',
+                    old_value=label_map.get(old_urg, str(old_urg).title()),
+                    new_value=f"{new_label} ({meta['reason']})",
+                )
+                for pk, old_urg in changed_rows
+                if pk != trigger_pk
+            ]
+            if history_batch:
+                TicketHistory.objects.bulk_create(history_batch)
 
-    if trigger_ticket is not None:
-        trigger_ticket.urgency = computed
-        trigger_ticket.sla_resolution_time = sla_duration
+        # Ensure trigger ticket SLA matches even if urgency was already equal
+        if trigger_pk is not None:
+            Ticket.objects.filter(pk=trigger_pk, is_urgency_locked=False).update(
+                urgency=computed,
+                sla_resolution_time=sla_duration,
+            )
+            trigger_ticket.urgency = computed
+            trigger_ticket.sla_resolution_time = sla_duration
 
     return computed, meta
 
@@ -151,7 +166,7 @@ def send_ticket_to_instructor_email(ticket, instructor=None):
 
     base_url = get_site_base_url()
     ticket_url = f"{base_url}/tickets/{ticket.pk}/"
-    _, _, site_name = get_site_email_connection()
+    site_name = SiteEmailSetting.get_setting().site_name or 'SIET Helpdesk'
 
     subject = f"[{site_name}] Action Required: New {category_name} Issue #{ticket.ticket_number}"
     body = f"""Hello {incharge_name},
@@ -165,7 +180,7 @@ Category:     {category_name}
 Location:     {location_text}
 Priority:     {priority_name}
 Reported By:  Anonymous Reporter (Identity Protected)
-Created At:   {ticket.created_at.strftime('%B %d, %Y at %I:%M %p') if ticket.created_at else 'Just now'}
+Created At:   {timezone.localtime(ticket.created_at).strftime('%B %d, %Y at %I:%M %p') if ticket.created_at else 'Just now'}
 ============================================================
 
 Problem Description:
@@ -212,7 +227,7 @@ def send_ticket_assigned_email(ticket, technician=None):
     base_url = get_site_base_url()
     ticket_url = f"{base_url}/tickets/{ticket.pk}/"
 
-    _, _, site_name = get_site_email_connection()
+    site_name = SiteEmailSetting.get_setting().site_name or 'SIET Helpdesk'
 
     subject = f"[{site_name}] New Ticket Allocated: #{ticket.ticket_number} - {ticket.title}"
     body = f"""Hello {tech_name},
@@ -226,7 +241,7 @@ Category:     {category_name}
 Location:     {location_text}
 Priority:     {priority_name}
 Reported By:  Anonymous Reporter (Identity Protected)
-Created At:   {ticket.created_at.strftime('%B %d, %Y at %I:%M %p') if ticket.created_at else 'Just now'}
+Created At:   {timezone.localtime(ticket.created_at).strftime('%B %d, %Y at %I:%M %p') if ticket.created_at else 'Just now'}
 ============================================================
 
 Problem Description:
@@ -275,7 +290,7 @@ def send_ticket_resolved_email(ticket, resolution_notes=None):
     base_url = get_site_base_url()
     ticket_url = f"{base_url}/tickets/{ticket.pk}/"
 
-    _, _, site_name = get_site_email_connection()
+    site_name = SiteEmailSetting.get_setting().site_name or 'SIET Helpdesk'
 
     subject = f"[{site_name}] Ticket #{ticket.ticket_number} Ready for Your Verification"
     body = f"""Hello {reporter_name},
@@ -345,7 +360,7 @@ def send_ticket_reopened_email(ticket, reopen_reason=None):
     reason_text = (reopen_reason or '').strip() or "Reporter indicated the issue is not yet solved."
     base_url = get_site_base_url()
     ticket_url = f"{base_url}/tickets/{ticket.pk}/"
-    _, _, site_name = get_site_email_connection()
+    site_name = SiteEmailSetting.get_setting().site_name or 'SIET Helpdesk'
 
     dispatched = False
     for user_obj, role_label in recipients:

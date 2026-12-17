@@ -111,7 +111,7 @@
 
                 <!-- Clickable Issue Options (Presets) -->
                 <div style="font-size:11.5px; font-weight: 700; text-transform:uppercase; letter-spacing:.5px; color:var(--siet-muted); margin-bottom:10px;">
-                    Clickable Issue Options ({{ category.issue_presets.count }})
+                    Clickable Issue Options ({{ category.issue_presets.all|length }})
                 </div>
 
                 {% if category.issue_presets.all %}

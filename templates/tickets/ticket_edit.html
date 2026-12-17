@@ -27,6 +27,7 @@
 <section class="panel form-panel">
     <form method="post">
         {% csrf_token %}
+        <input type="hidden" name="expected_updated_at" value="{{ ticket.updated_at.isoformat }}">
         {% if form.errors %}
         <div class="alert alert-error" style="margin-bottom:18px;">
             Please correct the errors in the form before saving changes.

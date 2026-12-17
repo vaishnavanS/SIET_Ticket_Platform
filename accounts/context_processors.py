@@ -43,17 +43,37 @@ def _group(label, icon, children):
     }
 
 
-def can_use_venues(user):
-    """Venue booking is only for staff (siet.ac.in) accounts and administrators."""
-    profile = getattr(user, 'profile', None)
-    email = (getattr(user, 'email', '') or '').strip().lower()
-    if getattr(user, 'is_staff', False):
-        return True
-    if email.endswith('@siet.ac.in'):
-        return True
-    if not profile:
+def is_active_admin(user):
+    """Canonical active-admin check shared uniformly across all apps."""
+    if not user or not getattr(user, 'is_authenticated', False) or not getattr(user, 'is_active', False):
         return False
-    return profile.role == UserRole.ADMIN or profile.account_type == AccountType.TEACHER
+    profile = getattr(user, 'profile', None)
+    if not profile or not profile.is_active or profile.is_suspended:
+        return False
+    return bool(user.is_superuser or (user.is_staff and profile.role == UserRole.ADMIN))
+
+
+def can_use_venues(user):
+    """
+    Venue booking is strictly restricted to active, non-suspended Administrators and
+    verified staff/teacher accounts (@siet.ac.in or authoritative TEACHER/STAFF account_type).
+    Students cannot self-escalate by changing their profile email.
+    """
+    if not user or not getattr(user, 'is_authenticated', False) or not getattr(user, 'is_active', False):
+        return False
+    profile = getattr(user, 'profile', None)
+    if not profile or not profile.is_active or profile.is_suspended:
+        return False
+    if is_active_admin(user):
+        return True
+    if profile.requires_email_verification and not profile.is_email_verified:
+        return False
+    if profile.account_type in (AccountType.TEACHER, AccountType.STAFF):
+        return True
+    email = (getattr(user, 'email', '') or '').strip().lower()
+    if profile.account_type != AccountType.STUDENT and email.endswith('@siet.ac.in') and profile.is_email_verified:
+        return True
+    return False
 
 
 def nav_context(request):
@@ -66,10 +86,11 @@ def nav_context(request):
     match = getattr(request, 'resolver_match', None)
     vn = match.view_name if match else ''
 
+    can_book = can_use_venues(user)
     report = _item('Report an Issue', 'tickets:create', 'plus', vn)
     mine = _item('My Tickets', 'tickets:my_tickets', 'ticket', vn)
     solutions = _item('Solutions', 'tickets:solutions_list', 'book', vn, ('tickets:solutions',))
-    venues = _item('Venue Booking', 'bookings:index', 'building', vn, ('bookings:my_bookings',)) if can_use_venues(user) else None
+    venues = _item('Venue Booking', 'bookings:index', 'building', vn, ('bookings:my_bookings',)) if can_book else None
 
     if role == UserRole.ADMIN:
         items = [
@@ -113,5 +134,5 @@ def nav_context(request):
         'nav_items': [i for i in items if i],
         'nav_role': role,
         'nav_role_label': ROLE_LABELS.get(role, 'Member'),
-        'can_book_venue': can_use_venues(user),
+        'can_book_venue': can_book,
     }

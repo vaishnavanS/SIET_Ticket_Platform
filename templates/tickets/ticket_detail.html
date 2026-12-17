@@ -221,10 +221,10 @@
         <div class="field-group" style="margin-bottom:22px; padding:16px 20px; background:#f7faf7; border:1px solid #dcebda; border-radius:8px; border-left:4px solid #2e7d32;">
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; gap:10px; flex-wrap:wrap;">
                 <h3 style="margin:0; font-size:15px; color:#165c20;">Attached Screenshot / Document</h3>
-                <a href="{{ ticket.attachment.url }}" target="_blank" download class="primary-button" style="padding:6px 14px; font-size:12.5px; text-decoration:none;">{% icon 'download' 14 %}<span>Download File</span></a>
+                <a href="{% url 'tickets:ticket_attachment' ticket.pk %}" target="_blank" rel="noopener noreferrer" download class="primary-button" style="padding:6px 14px; font-size:12.5px; text-decoration:none;">{% icon 'download' 14 %}<span>Download File</span></a>
             </div>
-            <a href="{{ ticket.attachment.url }}" target="_blank" style="display:inline-block; max-width:520px; border-radius:6px; overflow:hidden; border:1px solid #dcebda;">
-                <img src="{{ ticket.attachment.url }}" alt="Attachment Preview" style="width:100%; max-height:340px; display:block; object-fit:contain; background:#fff;" onerror="this.style.display='none'">
+            <a href="{% url 'tickets:ticket_attachment' ticket.pk %}" target="_blank" rel="noopener noreferrer" style="display:inline-block; max-width:520px; border-radius:6px; overflow:hidden; border:1px solid #dcebda;">
+                <img src="{% url 'tickets:ticket_attachment' ticket.pk %}?inline=1" alt="Attachment Preview" style="width:100%; max-height:340px; display:block; object-fit:contain; background:#fff;" onerror="this.style.display='none'">
             </a>
         </div>
         {% endif %}
@@ -406,7 +406,7 @@
                 <div class="comment-body">
                     <p>{{ comment.content|linebreaks }}</p>
                     {% if comment.attachment %}
-                    <a href="{{ comment.attachment.url }}" target="_blank" style="display:inline-flex; align-items:center; gap:6px; margin-top:8px; color:#1e7e34; font-weight:600; text-decoration:underline;">
+                    <a href="{% url 'tickets:comment_attachment' comment.pk %}" target="_blank" rel="noopener noreferrer" style="display:inline-flex; align-items:center; gap:6px; margin-top:8px; color:#1e7e34; font-weight:600; text-decoration:underline;">
                         {% icon 'paperclip' 14 %}<span>View Attachment</span>
                     </a>
                     {% endif %}

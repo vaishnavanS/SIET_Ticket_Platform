@@ -76,3 +76,59 @@ class DailyExecutiveReportTests(TestCase):
         call_command('send_daily_report', '--period', 'evening')
         self.assertEqual(ReportDispatchLog.objects.count(), 2)
         self.assertEqual(len(mail.outbox), 2)
+
+        # Plain-text body AND HTML alternative both present; reporter PII absent
+        self.assertEqual(len(mail.outbox[0].alternatives), 1)
+        self.assertEqual(mail.outbox[0].alternatives[0][1], 'text/html')
+        self.assertNotIn('rep@srishakthi.ac.in', mail.outbox[0].body)
+        self.assertNotIn('rep_user', mail.outbox[0].body)
+
+    def test_scheduled_report_dispatch_is_idempotent_unless_forced(self):
+        mail.outbox = []
+        first = dispatch_daily_report(period='morning')
+        self.assertEqual(first['queued'], 1)
+        self.assertFalse(first['skipped'])
+
+        # Second scheduled run on the same day must be skipped (cron retry safety)
+        second = dispatch_daily_report(period='morning')
+        self.assertEqual(second['queued'], 0)
+        self.assertTrue(second['skipped'])
+        self.assertEqual(len(mail.outbox), 1)
+
+        # Explicit --force override dispatches cleanly
+        forced = dispatch_daily_report(period='morning', force=True)
+        self.assertEqual(forced['queued'], 1)
+        self.assertFalse(forced['skipped'])
+        self.assertEqual(len(mail.outbox), 2)
+
+    def test_admin_report_recipients_validation_and_cooldown(self):
+        from django.core.cache import cache
+        from django.test import Client
+        from django.urls import reverse
+
+        cache.clear()
+        client = Client()
+        admin = User.objects.create_superuser('rep_admin', 'rep.admin@siet.ac.in', 'AdminPass123!')
+        admin.profile.role = UserRole.ADMIN
+        admin.profile.save()
+        client.login(username='rep_admin', password='AdminPass123!')
+
+        # Invalid email rejected
+        client.post(reverse('reports:recipients'), {
+            'action': 'add',
+            'name': 'Bad Email',
+            'email': 'not-an-email',
+            'receive_morning': 'on',
+        })
+        self.assertFalse(ReportRecipient.objects.filter(name='Bad Email').exists())
+
+        # Manual dispatch queues once; immediate second click is throttled by 60s cooldown
+        mail.outbox = []
+        res1 = client.post(reverse('reports:recipients'), {'action': 'dispatch_morning'})
+        self.assertEqual(res1.status_code, 302)
+        self.assertEqual(len(mail.outbox), 1)
+
+        res2 = client.post(reverse('reports:recipients'), {'action': 'dispatch_morning'})
+        self.assertEqual(res2.status_code, 302)
+        self.assertEqual(len(mail.outbox), 1)
+

@@ -1,7 +1,9 @@
 from django.db import models, transaction
+from django.db.models import Q
 from django.contrib.auth.models import User
 from django.core.validators import MinLengthValidator
 from django.utils import timezone
+from .crypto import EncryptedCharField
 
 class UserRole(models.TextChoices):
     """User role choices"""
@@ -61,6 +63,9 @@ class UserProfile(models.Model):
     
     class Meta:
         verbose_name_plural = "User Profiles"
+        indexes = [
+            models.Index(fields=['role', 'is_active', 'is_suspended'], name='idx_profile_role_active'),
+        ]
 
 
 class TechnicianGroup(models.Model):
@@ -153,7 +158,7 @@ class SiteEmailSetting(models.Model):
     smtp_use_tls = models.BooleanField(default=True, help_text="Use TLS (typically port 587)")
     smtp_use_ssl = models.BooleanField(default=False, help_text="Use SSL (typically port 465)")
     smtp_user = models.CharField(max_length=255, blank=True, default='')
-    smtp_password = models.CharField(max_length=255, blank=True, default='', help_text="SMTP App Password")
+    smtp_password = EncryptedCharField(max_length=512, blank=True, default='', help_text="SMTP App Password (encrypted at rest)")
     updated_at = models.DateTimeField(auto_now=True)
 
     @classmethod
@@ -175,6 +180,7 @@ class EmailQueue(models.Model):
     """
     class Status(models.TextChoices):
         PENDING = 'pending', 'Pending'
+        SENDING = 'sending', 'Sending'
         SENT = 'sent', 'Sent'
         FAILED = 'failed', 'Failed'
 
@@ -197,12 +203,22 @@ class EmailQueue(models.Model):
         help_text="Optional associated ticket"
     )
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    locked_at = models.DateTimeField(null=True, blank=True)
+    next_retry_at = models.DateTimeField(null=True, blank=True, db_index=True)
     sent_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         ordering = ['created_at']
         verbose_name = "Queued Email"
         verbose_name_plural = "Queued Emails"
+        indexes = [
+            models.Index(fields=['status', 'created_at'], name='idx_emailq_status_created'),
+            models.Index(
+                fields=['created_at'],
+                condition=Q(status='pending'),
+                name='idx_emailq_pending_created',
+            ),
+        ]
 
     def __str__(self):
         return f"[{self.status.upper()}] {self.subject} -> {self.recipient_email}"

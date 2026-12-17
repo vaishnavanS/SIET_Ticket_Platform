@@ -22,11 +22,15 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / '.env')
 
 
-# Dynamic LAN IP detection for local network and multi-device access
+# SECURITY WARNING: don't run with debug turned on in production!
+DEBUG = os.getenv('DJANGO_DEBUG', os.getenv('DEBUG', 'False')).lower() in ('true', '1', 'yes')
+
+# Dynamic LAN IP detection ONLY for local development (never in production)
 def get_local_lan_ips():
-    ips = {'127.0.0.1', 'localhost', '0.0.0.0'}
+    ips = {'127.0.0.1', 'localhost'}
     try:
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.settimeout(1.0)
         s.connect(('8.8.8.8', 80))
         ips.add(s.getsockname()[0])
         s.close()
@@ -42,10 +46,8 @@ def get_local_lan_ips():
         pass
     return ips
 
-LOCAL_IPS = get_local_lan_ips()
 
-# SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = os.getenv('DJANGO_DEBUG', os.getenv('DEBUG', 'False')).lower() in ('true', '1', 'yes')
+LOCAL_IPS = get_local_lan_ips() if DEBUG else set()
 
 # SECURITY WARNING: keep the secret key used in production secret!
 SECRET_KEY = os.getenv('DJANGO_SECRET_KEY', os.getenv('SECRET_KEY'))
@@ -54,12 +56,19 @@ if not SECRET_KEY:
         "DJANGO_SECRET_KEY environment variable is missing. "
         "A secure SECRET_KEY must be set in your .env file or environment."
     )
+if not DEBUG and (len(SECRET_KEY) < 50 or 'your-secret-key' in SECRET_KEY.lower() or SECRET_KEY.startswith('django-insecure-')):
+    # Allow test runner overrides while warning/rejecting placeholder keys in real prod
+    import sys as _sys
+    if 'test' not in _sys.argv and 'check' not in _sys.argv:
+        raise ValueError(
+            "DJANGO_SECRET_KEY must be at least 50 random characters and not a placeholder when DEBUG=False."
+        )
 
 # Explicitly require DJANGO_ALLOWED_HOSTS; default to local IPs in debug only
 raw_allowed_hosts = os.getenv('DJANGO_ALLOWED_HOSTS', os.getenv('ALLOWED_HOSTS'))
 if not raw_allowed_hosts:
     if DEBUG:
-        ALLOWED_HOSTS = list(LOCAL_IPS)
+        ALLOWED_HOSTS = sorted(LOCAL_IPS)
     else:
         raise ValueError(
             "DJANGO_ALLOWED_HOSTS environment variable is required when running with DEBUG=False. "
@@ -69,27 +78,47 @@ else:
     ALLOWED_HOSTS = [h.strip() for h in raw_allowed_hosts.split(',') if h.strip()]
 
 
+# CSRF Trusted Origins: never trust wildcards (*.local) or local dev ports in production
+if DEBUG:
+    CSRF_TRUSTED_ORIGINS = [
+        'http://localhost:8000',
+        'http://127.0.0.1:8000',
+        'http://localhost:3000',
+        'http://127.0.0.1:3000',
+    ]
+    for ip in sorted(LOCAL_IPS):
+        for port in (8000, 8080, 3000, 5000, 80):
+            origin = f'http://{ip}:{port}' if port != 80 else f'http://{ip}'
+            if origin not in CSRF_TRUSTED_ORIGINS:
+                CSRF_TRUSTED_ORIGINS.append(origin)
+else:
+    CSRF_TRUSTED_ORIGINS = []
 
-# Dynamic CSRF Trusted Origins for LAN Access (Supports changing IPs across Wi-Fi/Ethernet)
-CSRF_TRUSTED_ORIGINS = [
-    'http://localhost:8000',
-    'http://127.0.0.1:8000',
-    'http://localhost:3000',
-    'http://127.0.0.1:3000',
-    'http://*.local',
-    'http://*.local:8000',
-]
-
-# Dynamically trust all detected local LAN IPs on standard development ports
-for ip in LOCAL_IPS:
-    for port in [8000, 8080, 3000, 5000, 80]:
-        origin = f'http://{ip}:{port}' if port != 80 else f'http://{ip}'
-        if origin not in CSRF_TRUSTED_ORIGINS:
-            CSRF_TRUSTED_ORIGINS.append(origin)
-
-# If extra custom CSRF origins are provided via env
 if os.getenv('CSRF_TRUSTED_ORIGINS'):
-    CSRF_TRUSTED_ORIGINS.extend([origin.strip() for origin in os.getenv('CSRF_TRUSTED_ORIGINS').split(',') if origin.strip()])
+    for _origin in os.getenv('CSRF_TRUSTED_ORIGINS').split(','):
+        _origin = _origin.strip()
+        if _origin and _origin not in CSRF_TRUSTED_ORIGINS:
+            CSRF_TRUSTED_ORIGINS.append(_origin)
+
+# Trusted reverse-proxy IPs (e.g. host Nginx) allowed to supply X-Forwarded-For / X-Real-IP
+TRUSTED_PROXY_IPS = {
+    ip.strip()
+    for ip in os.getenv('TRUSTED_PROXY_IPS', '127.0.0.1,::1').split(',')
+    if ip.strip()
+}
+
+# Canonical external base URL used for password reset / verification / ticket email links
+SITE_BASE_URL = os.getenv('SITE_BASE_URL', '').strip().rstrip('/')
+
+# Optional field encryption key (falls back to HKDF-derived key from SECRET_KEY if unset)
+FIELD_ENCRYPTION_KEY = os.getenv('FIELD_ENCRYPTION_KEY', '').strip()
+
+# Allow private/loopback SMTP hosts only when explicitly opted in (e.g. campus internal relay)
+ALLOW_PRIVATE_SMTP_HOSTS = os.getenv('ALLOW_PRIVATE_SMTP_HOSTS', 'False').lower() in ('true', '1', 'yes')
+
+# Nginx X-Accel-Redirect support for private ticket attachments
+USE_X_ACCEL_REDIRECT = os.getenv('USE_X_ACCEL_REDIRECT', 'False').lower() in ('true', '1', 'yes')
+X_ACCEL_REDIRECT_PREFIX = os.getenv('X_ACCEL_REDIRECT_PREFIX', '/protected_media/').rstrip('/') + '/'
 
 
 
@@ -117,6 +146,7 @@ MIDDLEWARE = [
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
+    'accounts.middleware.ActiveAccountMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
 ]
 
@@ -150,11 +180,35 @@ WSGI_APPLICATION = 'siet_helpdesk.wsgi.application'
 # https://docs.djangoproject.com/en/5.0/ref/settings/#databases
 
 DB_ENGINE = os.getenv('DB_ENGINE', 'django.db.backends.sqlite3')
+DB_CONN_MAX_AGE = int(os.getenv('DB_CONN_MAX_AGE', '60'))
 if 'sqlite' in DB_ENGINE:
     DATABASES = {
         'default': {
             'ENGINE': 'django.db.backends.sqlite3',
             'NAME': BASE_DIR / os.getenv('DB_NAME', 'db.sqlite3'),
+        }
+    }
+elif 'postgres' in DB_ENGINE:
+    db_password = os.getenv('DB_PASSWORD')
+    if not db_password:
+        raise ValueError(
+            "DB_PASSWORD environment variable is required when using PostgreSQL. "
+            "Please configure DB_PASSWORD in your .env file."
+        )
+    DATABASES = {
+        'default': {
+            'ENGINE': 'django.db.backends.postgresql',
+            'NAME': os.getenv('DB_NAME', 'siet_ticket_db'),
+            'USER': os.getenv('DB_USER', 'siet_user'),
+            'PASSWORD': db_password,
+            'HOST': os.getenv('DB_HOST', '127.0.0.1'),
+            'PORT': os.getenv('DB_PORT', '5432'),
+            'CONN_MAX_AGE': DB_CONN_MAX_AGE,
+            'CONN_HEALTH_CHECKS': True,
+            'OPTIONS': {
+                'connect_timeout': int(os.getenv('DB_CONNECT_TIMEOUT', '5')),
+                'options': f"-c statement_timeout={int(os.getenv('DB_STATEMENT_TIMEOUT_MS', '15000'))}",
+            },
         }
     }
 else:
@@ -166,12 +220,14 @@ else:
         )
     DATABASES = {
         'default': {
-            'ENGINE': 'django.db.backends.mysql',
+            'ENGINE': DB_ENGINE,
             'NAME': os.getenv('DB_NAME', 'siet_ticket_db'),
             'USER': os.getenv('DB_USER', 'siet_user'),
             'PASSWORD': db_password,
             'HOST': os.getenv('DB_HOST', '127.0.0.1'),
             'PORT': os.getenv('DB_PORT', '3306'),
+            'CONN_MAX_AGE': DB_CONN_MAX_AGE,
+            'CONN_HEALTH_CHECKS': True,
         }
     }
 
@@ -223,17 +279,23 @@ MEDIA_URL = '/media/'
 MEDIA_ROOT = BASE_DIR / 'media'
 
 # File Upload Settings
-MAX_UPLOAD_SIZE = 5242880  # 5MB
+MAX_UPLOAD_SIZE = int(os.getenv('MAX_UPLOAD_SIZE', '5242880'))  # 5MB
+DATA_UPLOAD_MAX_MEMORY_SIZE = MAX_UPLOAD_SIZE * 2
+FILE_UPLOAD_MAX_MEMORY_SIZE = MAX_UPLOAD_SIZE
 ALLOWED_IMAGE_FORMATS = ['jpg', 'jpeg', 'png', 'gif']
 
-# CORS Settings
-CORS_ALLOW_ALL_ORIGINS = DEBUG
-CORS_ALLOWED_ORIGINS = [
-    "http://localhost:3000",
-    "http://localhost:8000",
-    "http://127.0.0.1:3000",
-    "http://127.0.0.1:8000",
-]
+# CORS Settings (strictly empty in production unless explicitly configured)
+CORS_ALLOW_ALL_ORIGINS = False
+CORS_ALLOWED_ORIGINS = (
+    [o.strip() for o in os.getenv('CORS_ALLOWED_ORIGINS', '').split(',') if o.strip()]
+    if not DEBUG
+    else [
+        "http://localhost:3000",
+        "http://localhost:8000",
+        "http://127.0.0.1:3000",
+        "http://127.0.0.1:8000",
+    ]
+)
 
 
 # Email Configuration
@@ -256,36 +318,74 @@ ADMIN_URL_PATH = os.getenv('ADMIN_URL_PATH', 'siet-secure-admin-portal').strip('
 # Custom CSRF failure view so mobile/desktop users never see a blank Django 403 page
 CSRF_FAILURE_VIEW = 'accounts.views.csrf_failure_view'
 
+# Reverse Proxy & Cookie Hardening (safe behind host Nginx TLS termination)
+USE_X_FORWARDED_HOST = False
+SESSION_COOKIE_HTTPONLY = True
+SESSION_COOKIE_SAMESITE = 'Lax'
+CSRF_COOKIE_SAMESITE = 'Lax'
+SESSION_COOKIE_AGE = int(os.getenv('SESSION_COOKIE_AGE', '28800'))  # 8 hours for campus lab safety
+X_FRAME_OPTIONS = 'DENY'
+SECURE_CONTENT_TYPE_NOSNIFF = True
+SECURE_REFERRER_POLICY = 'same-origin'
+
 # Production Security Settings
 if not DEBUG:
+    SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
     SECURE_SSL_REDIRECT = os.getenv('SECURE_SSL_REDIRECT', 'True').lower() in ('true', '1')
     SESSION_COOKIE_SECURE = os.getenv('SESSION_COOKIE_SECURE', 'True').lower() in ('true', '1')
     CSRF_COOKIE_SECURE = os.getenv('CSRF_COOKIE_SECURE', 'True').lower() in ('true', '1')
     SECURE_HSTS_SECONDS = int(os.getenv('SECURE_HSTS_SECONDS', '31536000'))
     SECURE_HSTS_INCLUDE_SUBDOMAINS = True
     SECURE_HSTS_PRELOAD = True
-    SECURE_CONTENT_TYPE_NOSNIFF = True
-    SECURE_BROWSER_XSS_FILTER = True
-    X_FRAME_OPTIONS = 'DENY'
 
-# Cache Framework Configuration (used for login rate limiting and fast lookups)
-CACHES = {
-    'default': {
-        'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
-        'LOCATION': 'siet-helpdesk-cache',
+# Cache Framework Configuration (Valkey/Redis in production; LocMemCache fallback in local dev/test)
+REDIS_URL = os.getenv('REDIS_URL', '').strip()
+if REDIS_URL:
+    CACHES = {
+        'default': {
+            'BACKEND': 'django.core.cache.backends.redis.RedisCache',
+            'LOCATION': REDIS_URL,
+            'KEY_PREFIX': os.getenv('CACHE_KEY_PREFIX', 'siet_helpdesk'),
+        }
     }
-}
+else:
+    CACHES = {
+        'default': {
+            'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
+            'LOCATION': 'siet-helpdesk-cache',
+        }
+    }
 
-# Production Logging Configuration
+# Production Logging Configuration (multi-worker safe on Linux via WatchedFileHandler + logrotate,
+# or LOG_TO_STDOUT=True for systemd/journald/Wazuh ingestion)
 LOGS_DIR = BASE_DIR / 'logs'
 LOGS_DIR.mkdir(exist_ok=True)
+_LOG_TO_STDOUT = os.getenv('LOG_TO_STDOUT', 'False').lower() in ('true', '1', 'yes')
+_FILE_HANDLER_CLASS = (
+    'logging.StreamHandler'
+    if _LOG_TO_STDOUT
+    else ('logging.handlers.WatchedFileHandler' if os.name != 'nt' else 'logging.FileHandler')
+)
+
+
+def _file_handler_cfg(filename, level, formatter):
+    if _LOG_TO_STDOUT:
+        return {'level': level, 'class': 'logging.StreamHandler', 'formatter': formatter}
+    return {
+        'level': level,
+        'class': _FILE_HANDLER_CLASS,
+        'filename': filename,
+        'formatter': formatter,
+        'encoding': 'utf-8',
+    }
+
 
 LOGGING = {
     'version': 1,
     'disable_existing_loggers': False,
     'formatters': {
         'verbose': {
-            'format': '[{asctime}] [{levelname}] [{name}:{lineno}] {message}',
+            'format': '[{asctime}] [{levelname}] [pid={process}] [{name}:{lineno}] {message}',
             'style': '{',
         },
         'simple': {
@@ -293,7 +393,7 @@ LOGGING = {
             'style': '{',
         },
         'security': {
-            'format': '[{asctime}] [SECURITY] [{name}] {message}',
+            'format': '[{asctime}] [SECURITY] [pid={process}] [{name}] {message}',
             'style': '{',
         },
     },
@@ -303,33 +403,9 @@ LOGGING = {
             'class': 'logging.StreamHandler',
             'formatter': 'simple',
         },
-        'file_app': {
-            'level': 'INFO',
-            'class': 'logging.handlers.RotatingFileHandler',
-            'filename': LOGS_DIR / 'siet_helpdesk.log',
-            'maxBytes': 10 * 1024 * 1024,  # 10 MB
-            'backupCount': 5,
-            'formatter': 'verbose',
-            'encoding': 'utf-8',
-        },
-        'file_errors': {
-            'level': 'ERROR',
-            'class': 'logging.handlers.RotatingFileHandler',
-            'filename': LOGS_DIR / 'errors.log',
-            'maxBytes': 10 * 1024 * 1024,  # 10 MB
-            'backupCount': 5,
-            'formatter': 'verbose',
-            'encoding': 'utf-8',
-        },
-        'file_security': {
-            'level': 'INFO',
-            'class': 'logging.handlers.RotatingFileHandler',
-            'filename': LOGS_DIR / 'security.log',
-            'maxBytes': 10 * 1024 * 1024,  # 10 MB
-            'backupCount': 5,
-            'formatter': 'security',
-            'encoding': 'utf-8',
-        },
+        'file_app': _file_handler_cfg(LOGS_DIR / 'siet_helpdesk.log', 'INFO', 'verbose'),
+        'file_errors': _file_handler_cfg(LOGS_DIR / 'errors.log', 'ERROR', 'verbose'),
+        'file_security': _file_handler_cfg(LOGS_DIR / 'security.log', 'INFO', 'security'),
     },
     'loggers': {
         'django': {
@@ -353,6 +429,16 @@ LOGGING = {
             'propagate': False,
         },
         'tickets': {
+            'handlers': ['console', 'file_app'],
+            'level': 'INFO',
+            'propagate': False,
+        },
+        'bookings': {
+            'handlers': ['console', 'file_app'],
+            'level': 'INFO',
+            'propagate': False,
+        },
+        'reports': {
             'handlers': ['console', 'file_app'],
             'level': 'INFO',
             'propagate': False,

@@ -1,4 +1,4 @@
-from django.test import TestCase, Client
+from django.test import TestCase, Client, override_settings
 from django.contrib.auth.models import User
 from django.urls import reverse
 from django.core import mail
@@ -151,32 +151,29 @@ class PasswordResetTests(TestCase):
         mail.outbox = []
         res = self.client.post(reverse('accounts:password_reset'), {'identity': 'unknown_person'}, follow=True)
         self.assertEqual(res.status_code, 200)
-        self.assertTemplateUsed(res, 'accounts/password_reset.html')
-        self.assertContains(res, "contact the Network Team to get this resolved")
+        # Uniform response prevents account enumeration while sending zero emails
+        self.assertTemplateUsed(res, 'accounts/password_reset_done.html')
         self.assertEqual(len(mail.outbox), 0)
 
     def test_reset_suspended_account(self):
         mail.outbox = []
         res = self.client.post(reverse('accounts:password_reset'), {'identity': 'user_suspended'}, follow=True)
         self.assertEqual(res.status_code, 200)
-        self.assertTemplateUsed(res, 'accounts/password_reset.html')
-        self.assertContains(res, "contact the Network Team to get this resolved")
+        self.assertTemplateUsed(res, 'accounts/password_reset_done.html')
         self.assertEqual(len(mail.outbox), 0)
 
     def test_reset_no_email_account(self):
         mail.outbox = []
         res = self.client.post(reverse('accounts:password_reset'), {'identity': 'user_no_email'}, follow=True)
         self.assertEqual(res.status_code, 200)
-        self.assertTemplateUsed(res, 'accounts/password_reset.html')
-        self.assertContains(res, "contact the Network Team to get this resolved")
+        self.assertTemplateUsed(res, 'accounts/password_reset_done.html')
         self.assertEqual(len(mail.outbox), 0)
 
     def test_reset_unverified_email_account(self):
         mail.outbox = []
         res = self.client.post(reverse('accounts:password_reset'), {'identity': 'user_unverified'}, follow=True)
         self.assertEqual(res.status_code, 200)
-        self.assertTemplateUsed(res, 'accounts/password_reset.html')
-        self.assertContains(res, "contact the Network Team to get this resolved")
+        self.assertTemplateUsed(res, 'accounts/password_reset_done.html')
         self.assertEqual(len(mail.outbox), 0)
 
     def test_reset_valid_username_success(self):
@@ -184,7 +181,8 @@ class PasswordResetTests(TestCase):
         res = self.client.post(reverse('accounts:password_reset'), {'identity': 'user_verified'}, follow=True)
         self.assertEqual(res.status_code, 200)
         self.assertTemplateUsed(res, 'accounts/password_reset_done.html')
-        self.assertContains(res, "ve****ed@siet.edu.in")
+        self.assertNotContains(res, "verified@siet.edu.in")
+        self.assertNotContains(res, "ve****ed@siet.edu.in")
         self.assertEqual(len(mail.outbox), 1)
         self.assertIn('Password Reset Request', mail.outbox[0].subject)
         self.assertIn('user_verified', mail.outbox[0].body)
@@ -195,7 +193,7 @@ class PasswordResetTests(TestCase):
         res = self.client.post(reverse('accounts:password_reset'), {'identity': 'verified@siet.edu.in'}, follow=True)
         self.assertEqual(res.status_code, 200)
         self.assertTemplateUsed(res, 'accounts/password_reset_done.html')
-        self.assertContains(res, "ve****ed@siet.edu.in")
+        self.assertNotContains(res, "verified@siet.edu.in")
         self.assertEqual(len(mail.outbox), 1)
         self.assertEqual(mail.outbox[0].to, ['verified@siet.edu.in'])
 
@@ -554,7 +552,7 @@ class RateLimitingAndPaginationTests(TestCase):
         self.assertTrue(res5.context.get('is_locked_out'))
         self.assertContains(res5, "temporarily locked for 5 minutes")
 
-        # Even with correct password, locked out IP is blocked and not logged in
+        # Even with correct password, locked out identifier is blocked and not logged in
         res_locked = self.client.post(login_url, {
             'username': 'rate_test_user',
             'password': 'ValidPassword123!',
@@ -564,11 +562,20 @@ class RateLimitingAndPaginationTests(TestCase):
         self.assertFalse(res_locked.wsgi_request.user.is_authenticated)
         self.assertContains(res_locked, "temporarily locked for 5 minutes")
 
-        # GET while locked out also renders styled lockout UI without crashing
-        res_get = self.client.get(login_url)
-        self.assertEqual(res_get.status_code, 200)
-        self.assertTrue(res_get.context.get('is_locked_out'))
-        self.assertContains(res_get, "temporarily locked for 5 minutes")
+        # Campus-NAT isolation: another student behind the SAME NAT IP is NOT locked out
+        peer_student = User.objects.create_user(
+            username='peer_nat_student',
+            email='peer@srishakthi.ac.in',
+            password='ValidPassword123!',
+        )
+        peer_student.profile.role = UserRole.NORMAL_USER
+        peer_student.profile.save()
+        res_peer = self.client.post(login_url, {
+            'username': 'peer_nat_student',
+            'password': 'ValidPassword123!',
+        })
+        self.assertEqual(res_peer.status_code, 302)
+        self.assertTrue(res_peer.wsgi_request.user.is_authenticated)
 
     def test_login_csrf_failure_renders_friendly_page(self):
         csrf_client = Client(enforce_csrf_checks=True)
@@ -582,20 +589,22 @@ class RateLimitingAndPaginationTests(TestCase):
 
     def test_successful_login_resets_rate_limiter(self):
         from django.core.cache import cache
+        from accounts.views import _login_identity_key
         login_url = reverse('accounts:login')
-        
+        id_key, _ = _login_identity_key('198.51.100.10', 'rate_test_user')
+
         # 2 failed attempts
         self.client.post(login_url, {'username': 'rate_test_user', 'password': 'WrongPassword!'})
         self.client.post(login_url, {'username': 'rate_test_user', 'password': 'WrongPassword!'})
-        self.assertEqual(cache.get('login_attempts_198.51.100.10'), 2)
+        self.assertEqual(cache.get(id_key), 2)
 
-        # Successful login clears the failed attempts
+        # Successful login clears the failed attempts for this identifier
         res = self.client.post(login_url, {
             'username': 'rate_test_user',
             'password': 'ValidPassword123!',
         })
         self.assertEqual(res.status_code, 302)
-        self.assertIsNone(cache.get('login_attempts_198.51.100.10'))
+        self.assertIsNone(cache.get(id_key))
 
     def test_admin_users_pagination(self):
         admin = User.objects.create_superuser('admin_page_test', 'adminpage@siet.edu.in', 'Password123!')
@@ -717,4 +726,255 @@ class DomainRegistrationAndRoleIsolationTests(TestCase):
         self.assertEqual(self.client.get(reverse('accounts:technician_dashboard')).status_code, 302)
         self.assertEqual(self.client.get(reverse('accounts:user_dashboard')).status_code, 302)
         self.assertEqual(self.client.get(reverse('accounts:admin_dashboard')).status_code, 302)
+
+
+@override_settings(EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend')
+class SecurityAuditAccountsTests(TestCase):
+    """Regression suite covering Critical & High security fixes in the accounts app."""
+
+    def setUp(self):
+        from django.core.cache import cache
+        cache.clear()
+        mail.outbox = []
+        self.client = Client()
+
+        self.superuser = User.objects.create_superuser(
+            username='root_super',
+            email='root@siet.ac.in',
+            password='RootPassword123!',
+        )
+        self.superuser.profile.role = UserRole.ADMIN
+        self.superuser.profile.is_email_verified = True
+        self.superuser.profile.save()
+
+        self.staff_admin = User.objects.create_user(
+            username='staff_admin',
+            email='staffadmin@siet.ac.in',
+            password='StaffPassword123!',
+            is_staff=True,
+        )
+        self.staff_admin.profile.role = UserRole.ADMIN
+        self.staff_admin.profile.is_email_verified = True
+        self.staff_admin.profile.save()
+
+        self.student = User.objects.create_user(
+            username='sec_student',
+            email='student@srishakthi.ac.in',
+            password='StuPassword123!',
+        )
+        self.student.profile.role = UserRole.NORMAL_USER
+        self.student.profile.account_type = 'student'
+        self.student.profile.is_email_verified = True
+        self.student.profile.save()
+
+    def test_student_cannot_escalate_to_staff_venue_booking_via_profile_email(self):
+        from accounts.context_processors import can_use_venues
+        self.client.login(username='sec_student', password='StuPassword123!')
+
+        # Attempt to change student email to @siet.ac.in via profile page
+        res = self.client.post(reverse('accounts:profile'), {
+            'action': 'update_profile',
+            'first_name': 'Student',
+            'last_name': 'One',
+            'email': 'spoofed_staff@siet.ac.in',
+            'department': 'CSE',
+            'phone_number': '9999999999',
+        })
+        self.assertEqual(res.status_code, 302)
+        self.student.refresh_from_db()
+        self.assertEqual(self.student.email, 'student@srishakthi.ac.in')
+        self.assertFalse(can_use_venues(self.student))
+
+        # Even if DB email were altered without changing account_type, can_use_venues stays False
+        self.student.email = 'forced@siet.ac.in'
+        self.student.save(update_fields=['email'])
+        self.assertFalse(can_use_venues(self.student))
+
+    def test_suspended_user_session_immediately_invalidated_by_middleware(self):
+        self.client.login(username='sec_student', password='StuPassword123!')
+        self.assertEqual(self.client.get(reverse('accounts:user_dashboard')).status_code, 200)
+
+        # Admin suspends the student while their session is live
+        self.student.profile.is_suspended = True
+        self.student.profile.save()
+
+        # Next request to ANY app must immediately invalidate the session and redirect to login
+        res = self.client.get(reverse('tickets:my_tickets'))
+        self.assertEqual(res.status_code, 302)
+        self.assertIn(reverse('accounts:login'), res.url)
+        self.assertFalse(res.wsgi_request.user.is_authenticated)
+
+    def test_non_superuser_admin_cannot_modify_or_delete_superuser(self):
+        self.client.login(username='staff_admin', password='StaffPassword123!')
+
+        # Attempt to suspend superuser
+        res_susp = self.client.post(
+            reverse('accounts:admin_user_action', kwargs={'user_id': self.superuser.pk, 'action': 'suspend'})
+        )
+        self.assertEqual(res_susp.status_code, 302)
+        self.superuser.refresh_from_db()
+        self.assertFalse(self.superuser.profile.is_suspended)
+        self.assertTrue(self.superuser.is_active)
+
+        # Attempt to reset superuser password
+        res_pwd = self.client.post(
+            reverse('accounts:admin_user_action', kwargs={'user_id': self.superuser.pk, 'action': 'reset_password'}),
+            {'new_password': 'HackedPassword999!'},
+        )
+        self.assertEqual(res_pwd.status_code, 302)
+        self.superuser.refresh_from_db()
+        self.assertTrue(self.superuser.check_password('RootPassword123!'))
+
+        # Attempt to delete superuser
+        res_del = self.client.post(
+            reverse('accounts:admin_user_action', kwargs={'user_id': self.superuser.pk, 'action': 'delete_user'})
+        )
+        self.assertEqual(res_del.status_code, 302)
+        self.assertTrue(User.objects.filter(pk=self.superuser.pk).exists())
+
+    def test_last_active_admin_cannot_be_suspended_or_demoted(self):
+        # Remove second admin so root_super is the sole remaining active admin
+        self.staff_admin.profile.role = UserRole.NORMAL_USER
+        self.staff_admin.profile.save()
+        self.staff_admin.is_staff = False
+        self.staff_admin.save()
+
+        # Promote a temporary third user? No — test trying to demote the sole admin via edit_user
+        self.client.login(username='root_super', password='RootPassword123!')
+        res = self.client.post(
+            reverse('accounts:admin_user_action', kwargs={'user_id': self.superuser.pk, 'action': 'edit_user'}),
+            {
+                'first_name': 'Root',
+                'last_name': 'Admin',
+                'email': 'root@siet.ac.in',
+                'role': UserRole.NORMAL_USER,
+                'account_type': 'teacher',
+            },
+        )
+        self.assertEqual(res.status_code, 302)
+        self.superuser.refresh_from_db()
+        self.assertEqual(self.superuser.profile.role, UserRole.ADMIN)
+
+    def test_forged_x_forwarded_for_ignored_from_untrusted_client(self):
+        from django.test import RequestFactory
+        from accounts.views import get_client_ip
+
+        rf = RequestFactory()
+        # Direct client from untrusted IP spoofing X-Forwarded-For must NOT override REMOTE_ADDR
+        req = rf.get('/accounts/login/', REMOTE_ADDR='203.0.113.55', HTTP_X_FORWARDED_FOR='1.2.3.4')
+        self.assertEqual(get_client_ip(req), '203.0.113.55')
+
+        # Trusted reverse proxy (127.0.0.1) forwarding real client IP selects rightmost non-proxy hop
+        req_proxy = rf.get(
+            '/accounts/login/',
+            REMOTE_ADDR='127.0.0.1',
+            HTTP_X_FORWARDED_FOR='9.9.9.9, 198.51.100.77',
+        )
+        self.assertEqual(get_client_ip(req_proxy), '198.51.100.77')
+
+    def test_smtp_password_encrypted_at_rest_in_database(self):
+        from django.db import connection
+        from accounts.models import SiteEmailSetting
+
+        cfg = SiteEmailSetting.get_setting()
+        cfg.smtp_password = 'super-secret-smtp-token'
+        cfg.save()
+
+        # ORM transparently decrypts
+        cfg.refresh_from_db()
+        self.assertEqual(cfg.smtp_password, 'super-secret-smtp-token')
+
+        # Raw database column MUST store ciphertext, never plaintext
+        with connection.cursor() as cursor:
+            cursor.execute('SELECT smtp_password FROM accounts_siteemailsetting WHERE id = %s', [cfg.pk])
+            raw_val = cursor.fetchone()[0]
+        self.assertNotEqual(raw_val, 'super-secret-smtp-token')
+        self.assertTrue(raw_val.startswith('enc:'))
+
+    def test_smtp_ssrf_private_host_and_unsafe_site_url_blocked(self):
+        from accounts.models import SiteEmailSetting
+
+        self.client.login(username='root_super', password='RootPassword123!')
+
+        # Cloud metadata IP as smtp_host must be rejected
+        res_ssrf = self.client.post(reverse('accounts:admin_email_settings'), {
+            'action': 'save_settings',
+            'site_name': 'SIET Helpdesk',
+            'from_email': 'helpdesk@siet.ac.in',
+            'site_url': 'https://helpdesk.siet.ac.in',
+            'smtp_backend': 'smtp',
+            'smtp_host': '169.254.169.254',
+            'smtp_port': '587',
+            'smtp_use_tls': 'on',
+        })
+        self.assertEqual(res_ssrf.status_code, 302)
+        cfg = SiteEmailSetting.get_setting()
+        self.assertNotEqual(cfg.smtp_host, '169.254.169.254')
+
+        # Unsafe javascript: scheme in site_url must be rejected
+        res_url = self.client.post(reverse('accounts:admin_email_settings'), {
+            'action': 'save_settings',
+            'site_name': 'SIET Helpdesk',
+            'from_email': 'helpdesk@siet.ac.in',
+            'site_url': 'javascript:alert(1)',
+            'smtp_backend': 'console',
+            'smtp_host': 'smtp.gmail.com',
+            'smtp_port': '587',
+        })
+        self.assertEqual(res_url.status_code, 302)
+        cfg.refresh_from_db()
+        self.assertNotEqual(cfg.site_url, 'javascript:alert(1)')
+
+    def test_email_queue_retry_failed_and_sensitive_body_redaction(self):
+        from accounts.models import EmailQueue
+        from accounts.utils import process_email_queue, queue_email
+
+        # 1. Sensitive auth email body is redacted immediately upon SENT
+        queued = queue_email(
+            recipient_email='student@srishakthi.ac.in',
+            subject='Reset Password',
+            body='One-time token link: https://helpdesk.siet.ac.in/reset/secret-token',
+            notification_type='password_reset',
+        )
+        queued.refresh_from_db()
+        self.assertEqual(queued.status, EmailQueue.Status.SENT)
+        self.assertNotIn('secret-token', queued.body)
+
+        # 2. Failed email row is genuinely retried when retry_failed=True
+        failed_item = EmailQueue.objects.create(
+            recipient_email='student@srishakthi.ac.in',
+            subject='Previously Failed',
+            body='Plain text body',
+            html_message='<p>HTML body</p>',
+            status=EmailQueue.Status.FAILED,
+            attempts=3,
+            max_attempts=3,
+        )
+        mail.outbox = []
+        stats = process_email_queue(limit=10, retry_failed=True)
+        self.assertEqual(stats['sent'], 1)
+        failed_item.refresh_from_db()
+        self.assertEqual(failed_item.status, EmailQueue.Status.SENT)
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(len(mail.outbox[0].alternatives), 1)
+        self.assertEqual(mail.outbox[0].alternatives[0][1], 'text/html')
+
+    def test_verification_token_cannot_be_replayed_after_verification(self):
+        from accounts.utils import generate_verification_token, verify_token
+
+        self.student.profile.is_email_verified = False
+        self.student.profile.save()
+        token = generate_verification_token(self.student)
+
+        uid, email = verify_token(token)
+        self.assertEqual(uid, self.student.pk)
+        self.assertEqual(email, 'student@srishakthi.ac.in')
+
+        # Mark verified -> replaying the same token must fail
+        self.student.profile.is_email_verified = True
+        self.student.profile.save()
+        uid2, email2 = verify_token(token)
+        self.assertIsNone(uid2)
+        self.assertIsNone(email2)
+
 

@@ -3,14 +3,9 @@ from django.dispatch import receiver
 from django.contrib.auth.models import User
 from .models import UserProfile
 
-@receiver(post_save, sender=User)
-def create_user_profile(sender, instance, created, **kwargs):
-    """Signal to create UserProfile when User is created"""
-    if created:
-        UserProfile.objects.create(user=instance)
 
 @receiver(post_save, sender=User)
-def save_user_profile(sender, instance, **kwargs):
-    """Signal to save UserProfile when User is saved"""
-    if hasattr(instance, 'profile'):
-        instance.profile.save()
+def create_user_profile(sender, instance, created, raw=False, **kwargs):
+    """Create a UserProfile once when a User is created (skipped during loaddata fixtures)."""
+    if created and not raw:
+        UserProfile.objects.get_or_create(user=instance)

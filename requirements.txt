@@ -1,6 +1,14 @@
-Django>=5.2,<5.3
-PyMySQL==1.2.0
+Django==5.2.17
 Pillow==12.3.0
-django-cors-headers==4.9.0
 python-dotenv==1.2.3
 gunicorn==26.2.0
+django-cors-headers==4.9.0
+# Production PostgreSQL 18 + Valkey/Redis + Celery + Field Encryption stack:
+# psycopg[binary]==3.2.6
+# redis==5.2.1
+# celery==5.4.0
+# cryptography==44.0.2
+# whitenoise==6.8.2
+# python-json-logger==3.2.1
+# Legacy MySQL driver (only required if DB_ENGINE=django.db.backends.mysql):
+PyMySQL==1.2.0

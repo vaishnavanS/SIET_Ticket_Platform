@@ -243,7 +243,7 @@
                                 {% if item.is_active %}Hide{% else %}Publish{% endif %}
                             </button>
                         </form>
-                        <form method="post" action="{% url 'tickets:admin_solutions' %}" onsubmit="return confirm('Delete solution guide \'{{ item.title }}\'?');" style="display: inline;">
+                        <form method="post" action="{% url 'tickets:admin_solutions' %}" onsubmit="return confirm('Delete solution guide \'{{ item.title|escapejs }}\'?');" style="display: inline;">
                             {% csrf_token %}
                             <input type="hidden" name="action" value="delete">
                             <input type="hidden" name="article_id" value="{{ item.id }}">
