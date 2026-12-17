@@ -1,5 +1,5 @@
 {% extends 'base_app.html' %}
-{% block title %}Daily Executive Reports{% endblock %}
+{% block title %}Daily Complete Reports{% endblock %}
 
 {% block extra_head %}
 <style>
@@ -21,9 +21,9 @@
 {% block content %}
 <div class="page-heading">
     <div>
-        <p class="eyebrow">EXECUTIVE ANALYTICS DISPATCH</p>
-        <h1>Morning &amp; Evening Daily Reports</h1>
-        <p>Configure Chairman and leadership email recipients for previous-day (Morning) and current-day (Evening) ticket analytics.</p>
+        <p class="eyebrow">DAILY REPORT DISPATCH</p>
+        <h1>Morning &amp; Evening Complete Reports</h1>
+        <p>Enable and manage multiple email recipients for previous-day (Morning) and current-day (Evening) complete ticket reports.</p>
     </div>
 </div>
 
@@ -94,12 +94,12 @@
                 <input type="text" id="id_rec_name" name="name" placeholder="e.g., Dr. S. Thangavelu" required>
             </div>
             <div class="field">
-                <label for="id_rec_designation">Designation</label>
-                <input type="text" id="id_rec_designation" name="designation" value="Chairman" placeholder="e.g., Chairman, Principal, Director">
+                <label for="id_rec_designation">Designation / Department</label>
+                <input type="text" id="id_rec_designation" name="designation" placeholder="e.g., Principal, Director, HOD, Management">
             </div>
             <div class="field">
                 <label for="id_rec_email">Email Address *</label>
-                <input type="email" id="id_rec_email" name="email" placeholder="chairman@siet.ac.in" required>
+                <input type="email" id="id_rec_email" name="email" placeholder="recipient@siet.ac.in" required>
             </div>
             <div class="field" style="display:flex; flex-direction:column; gap:8px; margin-top:10px;">
                 <label style="display:flex; align-items:center; gap:8px; font-weight:600; cursor:pointer;">
@@ -165,7 +165,7 @@
                     {% empty %}
                     <tr>
                         <td colspan="4" style="text-align:center; padding:26px; color:var(--siet-muted);">
-                            No report recipients configured yet. Add the Chairman or management email on the left.
+                            No report recipients configured yet. Add one or more email recipients on the left.
                         </td>
                     </tr>
                     {% endfor %}
@@ -178,7 +178,7 @@
 <!-- Scheduler Commands & Dispatch History -->
 <section class="panel" style="margin-bottom:24px; padding:18px 20px;">
     <h2 style="margin:0 0 8px; font-size:16px; color:var(--siet-green-900);">Automated Schedule Commands (Cron / Windows Task Scheduler)</h2>
-    <p style="margin:0 0 12px; font-size:13px; color:var(--siet-muted);">Run these two scheduled tasks on the live server so the Chairman receives morning and evening summaries automatically:</p>
+    <p style="margin:0 0 12px; font-size:13px; color:var(--siet-muted);">Run these two scheduled tasks on the live server so all active recipients receive morning and evening complete reports automatically:</p>
     <div class="cron-box">
 # Morning dispatch (e.g. 08:30 AM daily) - Previous day report<br>
 python manage.py send_daily_report --period morning --send-now<br><br>

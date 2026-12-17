@@ -14,7 +14,7 @@ def report_recipients(request):
 
         if action == 'add':
             name = (request.POST.get('name') or '').strip()
-            designation = (request.POST.get('designation') or 'Chairman').strip()
+            designation = (request.POST.get('designation') or 'Management').strip()
             email = (request.POST.get('email') or '').strip().lower()
             receive_morning = ('receive_morning' in request.POST)
             receive_evening = ('receive_evening' in request.POST)
