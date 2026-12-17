@@ -36,27 +36,6 @@ A campus IT helpdesk, issue ticketing, and classroom venue booking web applicati
 
 ---
 
-## Quick Start
-
-```bash
-# 1. Create and activate a virtual environment
-python -m venv venv
-# Windows PowerShell: .\venv\Scripts\Activate.ps1
-# Linux / macOS:      source venv/bin/activate
-
-# 2. Install dependencies
-pip install -r requirements.txt
-
-# 3. Copy environment template and configure database / settings
-cp .env.example .env
-
-# 4. Run migrations and start the server
-python manage.py migrate
-python manage.py runserver
-```
-
----
-
 ## Useful Commands
 
 - **Process outgoing email queue:** `python manage.py send_queued_emails`
